@@ -40,6 +40,7 @@ const chkAmbient = document.getElementById('chk-ambient');
 const chkMotion = document.getElementById('chk-motion');
 const modeAttach = document.getElementById('mode-attach');
 const modeDesktop = document.getElementById('mode-desktop');
+const btnTuck = document.getElementById('btn-tuck');
 const logBox = document.getElementById('event-log');
 const sayInput = document.getElementById('say-input');
 
@@ -81,6 +82,7 @@ function syncConfigUi(cfg) {
   chkMotion.checked = cfg.motionEnabled !== false;
   modeAttach.classList.toggle('active', cfg.anchorMode !== 'desktop');
   modeDesktop.classList.toggle('active', cfg.anchorMode === 'desktop');
+  if (btnTuck) btnTuck.classList.toggle('active', !!cfg.tuckEdge);
 }
 
 function renderLog(events) {

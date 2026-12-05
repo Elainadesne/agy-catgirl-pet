@@ -22,7 +22,9 @@ const SERVER_URL = process.env.PET_SERVER_URL || 'http://127.0.0.1:17342';
 const ASSET_DIR = path.resolve(__dirname, '..', 'assets', 'pet');
 const BASE_W = 264;
 const BASE_H = 344;
-const RIGHT_GAP = 18; // Keeps AGY's right scrollbar 100% uncovered!
+const SIDE_W = 344;
+const SIDE_H = 268;
+const RIGHT_GAP = 18; // Keeps AGY's right scrollbar 100% uncovered in standing mode
 const BOTTOM_GAP = 10;
 
 app.setName('agy-catgirl-pet-desktop');
@@ -61,6 +63,12 @@ let cfg = {
 
 function winDims() {
   const s = Math.max(0.65, Math.min(1.6, Number(cfg.scale) || 1.0));
+  if (cfg.tuckEdge) {
+    return {
+      width: Math.round(SIDE_W * s),
+      height: Math.round(SIDE_H * s),
+    };
+  }
   return {
     width: Math.round(BASE_W * s),
     height: Math.round(BASE_H * s),
@@ -161,16 +169,19 @@ function computeTargetBounds() {
       };
     }
 
-    const x = Math.round(dip.x + dip.width - width - RIGHT_GAP + (cfg.offsetX || 0));
+    const rightGap = cfg.tuckEdge ? 2 : RIGHT_GAP;
+    const x = Math.round(dip.x + dip.width - width - rightGap + (cfg.tuckEdge ? 0 : cfg.offsetX || 0));
     const y = Math.round(dip.y + dip.height - height - BOTTOM_GAP + (cfg.offsetY || 0));
     return { x, y, width, height };
   }
 
   // Desktop mode (or fallback when AGY window isn't open)
-  const x =
-    typeof cfg.desktopX === 'number'
+  const rightGap = cfg.tuckEdge ? 0 : 22;
+  const x = cfg.tuckEdge
+    ? Math.round(primary.x + primary.width - width - rightGap)
+    : typeof cfg.desktopX === 'number'
       ? Math.round(cfg.desktopX)
-      : Math.round(primary.x + primary.width - width - 22);
+      : Math.round(primary.x + primary.width - width - rightGap);
   const y =
     typeof cfg.desktopY === 'number'
       ? Math.round(cfg.desktopY)
@@ -224,10 +235,10 @@ function buildContextMenu() {
       click: () => win?.webContents.send('pet:command', { type: 'toggle-sleep' }),
     },
     {
-      label: cfg.tuckEdge ? '从侧边探出来' : '缩到红框边缘',
+      label: cfg.tuckEdge ? '退出侧边趴边模式（站回地面）' : '切换侧边趴边模式（90° 露肩探头）',
       click: () => {
         const next = !cfg.tuckEdge;
-        saveConfigPatch({ tuckEdge: next });
+        saveConfigPatch({ tuckEdge: next, offsetX: 0 });
         win?.webContents.send('pet:command', { type: 'tuck', value: next });
       },
     },

@@ -10,6 +10,10 @@ export const TH = 1160;
 export const FACE = { x: 152, y: 312, w: 396, h: 244 };
 export const AHOGE = { x: 302, y: 50, w: 142, h: 134 };
 export const TAIL = { x: 416, y: 868, w: 200, h: 188 };
+export const SIDE_ARMS = { x: 130, y: 528, w: 460, h: 128 };
+// Witch-paintbox style side-edge peek rows (texture Y):
+// edge: ledge line where shoulders/forearms rest; hide: tucked deeper when idle/sleeping
+export const SIDE = { edge: 636, hide: 372, gone: 52 };
 
 export const R = {
   neck: [354, 566],
@@ -36,6 +40,10 @@ export const CAT_FILES = {
   focus: 'cat_face_focus.webp',
   shock: 'cat_face_shock.webp',
   talk: 'cat_face_talk.webp',
+};
+
+export const OPTIONAL_FILES = {
+  sideArms: 'cat_side_arms.webp',
 };
 
 export const sm = (a, b, x) => {
@@ -124,6 +132,18 @@ const PARTS = {
     ride: ['head', 'chest'],
     grid: [8, 8],
     behind: false,
+  },
+  // Drawn OVER cat_base ONLY in Side-Edge Peek mode (elbows & tiny hands resting flush on sidebar ledge!)
+  sideArms: {
+    r: [SIDE_ARMS.x, SIDE_ARMS.y, SIDE_ARMS.w, SIDE_ARMS.h],
+    root: [356, 566],
+    end: [356, SIDE.edge],
+    spring: 'still',
+    stiff: 1,
+    ride: ['chest'],
+    grid: [8, 3],
+    behind: false,
+    sideOnly: true,
   },
 };
 
@@ -284,18 +304,19 @@ export class CatRig {
       place(body, k);
     }
 
-    // Loose spring parts (tail & ahoge)
+    // Loose spring parts (tail, ahoge, sideArms)
     for (const P of Object.values(this.parts)) {
+      if (P.sideOnly && !st.sideMode) continue;
       const m = P.mesh;
-      const a = S[P.spring].x;
+      const sp = S[P.spring];
+      const a = sp ? sp.x : 0;
       const wh = P.w.head;
       const wc = P.w.chest;
       for (let k = 0; k < m.n; k++) {
         p[0] = m.rest[k * 2];
         p[1] = m.rest[k * 2 + 1];
-        // Secondary subtle wave bend along tail
         const extraWave = P.spring === 'tail' ? Math.sin(st.t * 3.1 - P.own[k] * 2.2) * 0.06 * P.own[k] : 0;
-        rot(p, P.root, (a + extraWave) * P.own[k]);
+        if (a !== 0 || extraWave !== 0) rot(p, P.root, (a + extraWave) * P.own[k]);
         if (wh && wh[k]) {
           rot(p, R.neck, S.head.x * wh[k]);
           p[0] += S.gazeX.x * wh[k] * 5.0;
@@ -308,18 +329,20 @@ export class CatRig {
   }
 
   draw(gfx, T, st, alpha = 1, glow = 0) {
-    // 1. Soft floor shadow (fades out when lifted/dragging or tucked on edge)
-    const lift = Math.max(0, st.groundY - st.P[1]);
-    const shAlpha = clamp(1 - lift / 140, 0, 1) * (1 - st.tuck * 0.7) * 0.65 * alpha;
-    if (shAlpha > 0.01 && T.shadow) {
-      gfx.upload(this.shadow);
-      gfx.draw(this.shadow, T.shadow, shAlpha);
+    const side = !!st.sideMode;
+    // 1. Soft floor shadow (standing mode only)
+    if (!side) {
+      const lift = Math.max(0, st.groundY - st.P[1]);
+      const shAlpha = clamp(1 - lift / 140, 0, 1) * 0.65 * alpha;
+      if (shAlpha > 0.01 && T.shadow) {
+        gfx.upload(this.shadow);
+        gfx.draw(this.shadow, T.shadow, shAlpha);
+      }
+      // 2. Fluffy cat tail BEHIND body (standing mode only)
+      const tailMesh = this.parts.tail.mesh;
+      gfx.upload(tailMesh);
+      gfx.draw(tailMesh, T.tail, alpha);
     }
-
-    // 2. Fluffy cat tail BEHIND body
-    const tailMesh = this.parts.tail.mesh;
-    gfx.upload(tailMesh);
-    gfx.draw(tailMesh, T.tail, alpha);
 
     // 3. Optional subtle Gemini-lavender hover/focus rim glow
     const body = this.body;
@@ -338,7 +361,7 @@ export class CatRig {
     // 4. Main body
     gfx.draw(body, T.base, alpha);
 
-    // 5. Expression overlays sharing body vertices (zero mismatch during deformation!)
+    // 5. Expression overlays sharing body vertices
     const e = st.expr;
     for (const k of ['smug', 'focus', 'happy', 'shock']) {
       if (e[k] > 0.01) gfx.draw(this.face, T[k], e[k] * alpha);
@@ -354,5 +377,12 @@ export class CatRig {
     const ahMesh = this.parts.ahoge.mesh;
     gfx.upload(ahMesh);
     gfx.draw(ahMesh, T.ahoge, alpha);
+
+    // 7. In Side-Edge Peek mode: render forearms/hands layer resting flush on the ledge (if available)
+    if (side && T.sideArms) {
+      const armsMesh = this.parts.sideArms.mesh;
+      gfx.upload(armsMesh);
+      gfx.draw(armsMesh, T.sideArms, alpha);
+    }
   }
 }

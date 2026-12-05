@@ -44,42 +44,45 @@ html, body {
   transition: opacity 0.22s ease;
 }
 
-/* Snarky catgirl speech bubble — styled to blend cleanly into AGY's dark glass aesthetic */
+/* =====================================================================
+   Catgirl Glassmorphic Speech Bubble (猫耳剪影 + 四芒星发卡闪光 + 猫爪水印 + 弯曲尾巴尖)
+   ===================================================================== */
 .pet-bubble {
+  --b-bg: linear-gradient(160deg, rgba(25, 28, 54, 0.93), rgba(16, 18, 36, 0.94));
+  --b-border: rgba(136, 192, 255, 0.56);
+  --b-glow: rgba(112, 168, 255, 0.28);
+  --b-ear-fill: #1b1e3a;
+  --b-ear-inner: rgba(255, 164, 208, 0.62);
+  --b-accent: #8ad6ff;
+
   position: absolute;
   left: 50%;
-  top: 10px;
-  transform: translateX(-50%) translateY(6px) scale(0.96);
-  max-width: calc(100% - 22px);
-  min-width: 92px;
-  padding: 8px 12px;
-  border-radius: 14px;
-  background: rgba(18, 20, 36, 0.88);
-  border: 1px solid rgba(138, 178, 255, 0.42);
-  box-shadow: 0 8px 24px rgba(6, 8, 22, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  backdrop-filter: blur(10px);
-  color: #eef3ff;
+  top: 16px;
+  transform: translateX(-50%) translateY(8px) scale(0.92);
+  max-width: calc(100% - 20px);
+  min-width: 112px;
+  padding: 10px 14px 10px 14px;
+  border-radius: 17px;
+  background: var(--b-bg);
+  border: 1.5px solid var(--b-border);
+  box-shadow:
+    0 10px 26px rgba(6, 8, 24, 0.56),
+    0 0 18px var(--b-glow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(12px);
+  color: #f3f6ff;
   font-size: 12.5px;
-  line-height: 1.48;
-  letter-spacing: 0.01em;
+  line-height: 1.5;
+  letter-spacing: 0.015em;
   text-align: left;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.2s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  transition:
+    opacity 0.22s ease,
+    transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1),
+    border-color 0.22s ease,
+    box-shadow 0.22s ease;
   z-index: 20;
-}
-
-.pet-bubble::after {
-  content: '';
-  position: absolute;
-  left: 54%;
-  bottom: -6px;
-  width: 10px;
-  height: 10px;
-  background: rgba(18, 20, 36, 0.9);
-  border-right: 1px solid rgba(138, 178, 255, 0.42);
-  border-bottom: 1px solid rgba(138, 178, 255, 0.42);
-  transform: translateX(-50%) rotate(45deg);
 }
 
 .pet-bubble.visible {
@@ -87,72 +90,285 @@ html, body {
   transform: translateX(-50%) translateY(0) scale(1);
 }
 
+/* Side-edge peek bubble positioning: floats neatly on the upper-left of her peeking head */
+.pet-bubble.side-mode {
+  left: 12px;
+  top: 16px;
+  max-width: calc(100% - 118px);
+  transform: translateY(8px) scale(0.92);
+}
+
+.pet-bubble.side-mode.visible {
+  transform: translateY(0) scale(1);
+}
+
+/* Mood palettes */
+.pet-bubble[data-mood="happy"] {
+  --b-bg: linear-gradient(155deg, rgba(44, 25, 56, 0.93), rgba(26, 18, 42, 0.94));
+  --b-border: rgba(255, 168, 214, 0.72);
+  --b-glow: rgba(255, 140, 200, 0.32);
+  --b-ear-fill: #2c1938;
+  --b-ear-inner: rgba(255, 182, 220, 0.85);
+  --b-accent: #ffb4dc;
+}
+
+.pet-bubble[data-mood="focus"] {
+  --b-bg: linear-gradient(155deg, rgba(18, 30, 58, 0.94), rgba(14, 20, 42, 0.95));
+  --b-border: rgba(114, 214, 255, 0.74);
+  --b-glow: rgba(94, 192, 255, 0.34);
+  --b-ear-fill: #142240;
+  --b-ear-inner: rgba(134, 220, 255, 0.72);
+  --b-accent: #7ce2ff;
+}
+
+.pet-bubble[data-mood="shock"] {
+  --b-bg: linear-gradient(155deg, rgba(52, 20, 38, 0.95), rgba(30, 14, 28, 0.96));
+  --b-border: rgba(255, 118, 154, 0.84);
+  --b-glow: rgba(255, 92, 138, 0.38);
+  --b-ear-fill: #341426;
+  --b-ear-inner: rgba(255, 134, 166, 0.82);
+  --b-accent: #ff8fb0;
+}
+
+.pet-bubble[data-mood="shock"].visible {
+  animation: catBubbleShake 0.36s ease;
+}
+
+.pet-bubble[data-mood="sleep"] {
+  --b-bg: linear-gradient(160deg, rgba(24, 24, 48, 0.84), rgba(16, 18, 38, 0.86));
+  --b-border: rgba(168, 160, 255, 0.45);
+  --b-glow: rgba(148, 136, 255, 0.22);
+  --b-ear-fill: #1a1b36;
+  --b-ear-inner: rgba(186, 174, 255, 0.52);
+  --b-accent: #b8b0ff;
+  border-style: dashed;
+}
+
+/* Cute asymmetrical cat ears perched on the top rim of the bubble */
+.bubble-ears {
+  position: absolute;
+  top: -11px;
+  left: 14px;
+  right: 14px;
+  height: 13px;
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.bubble-ear {
+  width: 22px;
+  height: 13px;
+  overflow: visible;
+  filter: drop-shadow(0 -2px 4px var(--b-glow));
+}
+
+.bubble-ear .ear-outer {
+  fill: var(--b-ear-fill);
+  stroke: var(--b-border);
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+
+.bubble-ear .ear-inner {
+  fill: var(--b-ear-inner);
+}
+
+/* Subtle Gemini 4-point star charm pinned near the right bubble ear */
+.bubble-star {
+  position: absolute;
+  top: -7px;
+  right: 8px;
+  width: 15px;
+  height: 15px;
+  pointer-events: none;
+  animation: catStarTwinkle 2.8s ease-in-out infinite;
+}
+
+/* Soft cat-paw watermark tucked inside bottom-right of bubble */
+.bubble-paw {
+  position: absolute;
+  right: 8px;
+  bottom: 5px;
+  width: 16px;
+  height: 16px;
+  opacity: 0.16;
+  fill: var(--b-accent);
+  pointer-events: none;
+}
+
+/* Thinking/Working animated bottom shimmer hairline */
+.bubble-shimmer {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, transparent, #7ce2ff, #c28eff, #ff96d2, transparent);
+  background-size: 200% 100%;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+  pointer-events: none;
+}
+
+.pet-bubble[data-mood="focus"] .bubble-shimmer {
+  opacity: 0.92;
+  animation: catShimmer 1.6s linear infinite;
+}
+
+.pet-bubble-body {
+  position: relative;
+  z-index: 2;
+  padding-right: 10px;
+}
+
+/* Curved cat-tail speech pointer (bottom in standing mode, right in side-peek mode) */
+.bubble-tail-down {
+  position: absolute;
+  left: 54%;
+  bottom: -11px;
+  width: 18px;
+  height: 12px;
+  transform: translateX(-50%);
+  overflow: visible;
+  pointer-events: none;
+}
+
+.bubble-tail-right {
+  position: absolute;
+  right: -11px;
+  top: 52%;
+  width: 12px;
+  height: 18px;
+  transform: translateY(-50%);
+  overflow: visible;
+  display: none;
+  pointer-events: none;
+}
+
+.pet-bubble.side-mode .bubble-tail-down {
+  display: none;
+}
+
+.pet-bubble.side-mode .bubble-tail-right {
+  display: block;
+}
+
+.bubble-tail-path {
+  fill: var(--b-ear-fill);
+  stroke: var(--b-border);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* =====================================================================
+   Cat-Paw Status Badge (.pet-badge)
+   ===================================================================== */
 .pet-badge {
   position: absolute;
-  right: 12px;
-  bottom: 10px;
-  padding: 2px 8px;
+  right: 10px;
+  bottom: 8px;
+  padding: 3px 9px 3px 7px;
   border-radius: 999px;
-  background: rgba(24, 28, 52, 0.82);
-  border: 1px solid rgba(154, 134, 255, 0.48);
-  color: #c8dcff;
+  background: rgba(20, 24, 46, 0.88);
+  border: 1px solid rgba(150, 178, 255, 0.48);
+  box-shadow: 0 4px 14px rgba(4, 6, 18, 0.45);
+  backdrop-filter: blur(8px);
+  color: #d6e4ff;
   font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.03em;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   opacity: 0;
-  transform: translateY(4px);
-  transition: opacity 0.18s ease, transform 0.18s ease;
+  transform: translateY(5px) scale(0.95);
+  transition: opacity 0.2s ease, transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
   pointer-events: none;
   z-index: 15;
 }
 
 .pet-badge.visible {
   opacity: 1;
-  transform: translateY(0);
+  transform: translateY(0) scale(1);
 }
 
-/* Compact glass context menu */
-.pet-menu {
-  position: absolute;
-  min-width: 148px;
-  padding: 5px;
-  border-radius: 12px;
-  background: rgba(16, 18, 34, 0.94);
-  border: 1px solid rgba(140, 175, 255, 0.38);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
-  backdrop-filter: blur(12px);
-  display: none;
-  flex-direction: column;
-  gap: 2px;
-  z-index: 40;
+.pet-badge .badge-paw {
+  width: 11px;
+  height: 11px;
+  fill: #8bd8ff;
+  flex-shrink: 0;
 }
 
-.pet-menu.open {
-  display: flex;
+.pet-badge[data-mood="focus"] {
+  border-color: rgba(114, 214, 255, 0.65);
+  color: #a8ecff;
+}
+.pet-badge[data-mood="focus"] .badge-paw {
+  fill: #7ce2ff;
+  animation: catPawPulse 1.4s ease-in-out infinite;
 }
 
-.pet-menu button {
-  appearance: none;
-  border: none;
-  background: transparent;
-  color: #e6eeff;
-  font-size: 12px;
-  padding: 6px 10px;
-  border-radius: 7px;
-  text-align: left;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  transition: background 0.12s ease;
+.pet-badge[data-mood="shock"] {
+  background: rgba(48, 18, 34, 0.9);
+  border-color: rgba(255, 118, 154, 0.72);
+  color: #ffc2d4;
+}
+.pet-badge[data-mood="shock"] .badge-paw {
+  fill: #ff7fa6;
 }
 
-.pet-menu button:hover {
-  background: rgba(118, 152, 255, 0.22);
+.pet-badge[data-mood="happy"] {
+  background: rgba(38, 22, 50, 0.88);
+  border-color: rgba(255, 168, 214, 0.65);
+  color: #ffd4ec;
+}
+.pet-badge[data-mood="happy"] .badge-paw {
+  fill: #ffa8d6;
 }
 
-.pet-menu .sep {
-  height: 1px;
-  margin: 3px 6px;
-  background: rgba(255, 255, 255, 0.1);
+.pet-badge[data-mood="sleep"] {
+  border-color: rgba(176, 164, 255, 0.52);
+  color: #cfc8ff;
+}
+.pet-badge[data-mood="sleep"] .badge-paw {
+  fill: #b8acff;
+}
+
+/* =====================================================================
+   Animations
+   ===================================================================== */
+@keyframes catStarTwinkle {
+  0%, 100% { transform: scale(0.92) rotate(0deg); opacity: 0.86; }
+  50% { transform: scale(1.12) rotate(12deg); opacity: 1; }
+}
+
+@keyframes catShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+@keyframes catPawPulse {
+  0%, 100% { transform: scale(0.9); opacity: 0.75; }
+  50% { transform: scale(1.15); opacity: 1; }
+}
+
+@keyframes catBubbleShake {
+  0%, 100% { transform: translateX(-50%) translateY(0) rotate(0deg); }
+  20% { transform: translateX(calc(-50% - 4px)) translateY(-1px) rotate(-1.2deg); }
+  45% { transform: translateX(calc(-50% + 4px)) translateY(1px) rotate(1.2deg); }
+  70% { transform: translateX(calc(-50% - 2px)) translateY(0) rotate(-0.6deg); }
+}
+
+.pet-bubble.side-mode[data-mood="shock"].visible {
+  animation: catBubbleShakeSide 0.36s ease;
+}
+
+@keyframes catBubbleShakeSide {
+  0%, 100% { transform: translateX(0) rotate(0deg); }
+  20% { transform: translateX(-4px) rotate(-1.2deg); }
+  45% { transform: translateX(4px) rotate(1.2deg); }
+  70% { transform: translateX(-2px) rotate(-0.6deg); }
 }

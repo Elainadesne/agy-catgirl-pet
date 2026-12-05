@@ -1,6 +1,6 @@
 // AGY Catgirl Pet Controller: WebGL2 soft-mesh rig + 2D FX + spring physics + headpat/poke/drag + AGY event reactions + optional .webm hybrid slot
 import { Gfx, loadBitmap, shadowCanvas } from './gl.js';
-import { CAT_FILES, CatRig, R, TH, TW, clamp, lerp } from './rig.js';
+import { CAT_FILES, CatRig, OPTIONAL_FILES, R, SIDE, TH, TW, clamp, lerp } from './rig.js';
 import { PetEffects } from './effects.js';
 import { SpeechBank, toolCategory } from './dialogue.js';
 
@@ -25,6 +25,7 @@ export class CatgirlPet {
     this.bubbleEl = opts.bubbleEl;
     this.bubbleTextEl = opts.bubbleTextEl;
     this.statusBadgeEl = opts.statusBadgeEl || null;
+    this.statusBadgeTextEl = opts.statusBadgeTextEl || this.statusBadgeEl?.querySelector('#pet-badge-text') || null;
     this.videoEl = opts.videoEl || null;
     this.assetBase = opts.assetBase || '/assets/pet/';
     this.webmBase = opts.webmBase || '/assets/webm/';
@@ -86,6 +87,8 @@ export class CatgirlPet {
       hopVy: 0,
       hopX: 0,
       hopVx: 0,
+      sideMode: false,
+      sidePeek: 1,
       tuck: 0,
       tuckTarget: 0,
       peek: 0,
@@ -158,6 +161,17 @@ export class CatgirlPet {
       this.textures[key] = this.gfx.texture(bmp, bmp.width, bmp.height);
     }
 
+    // Load optional side-edge forearms layer (cat_side_arms.webp) if present
+    for (const [key, file] of Object.entries(OPTIONAL_FILES)) {
+      try {
+        const bmp = await loadBitmap(`${this.assetBase}${file}${bust}`, false);
+        this.bitmaps[key] = bmp;
+        this.textures[key] = this.gfx.texture(bmp, bmp.width, bmp.height);
+      } catch {
+        // Optional layer not installed yet — side mode still works cleanly with base shoulders
+      }
+    }
+
     // Build quarter-res alpha hitmap from cat_base
     const baseBmp = this.bitmaps.base;
     const hw = Math.ceil(baseBmp.width / 4);
@@ -199,9 +213,27 @@ export class CatgirlPet {
   applyConfig(partial) {
     Object.assign(this.config, partial || {});
     if (typeof partial?.tuckEdge === 'boolean') {
-      this.st.tuckTarget = partial.tuckEdge ? 1 : 0;
+      this.setSideMode(partial.tuckEdge);
     }
     this.resize();
+  }
+
+  setSideMode(enabled) {
+    const next = !!enabled;
+    this.st.sideMode = next;
+    this.st.tuckTarget = next ? 1 : 0;
+    this.bubbleEl?.classList.toggle('side-mode', next);
+    if (next) {
+      this.st.piv = [356, SIDE.edge];
+      this.st.rot = -Math.PI / 2;
+      this.st.rotV = 0;
+      this.st.P = [this.st.w, this.st.h * 0.56];
+    } else {
+      this.st.piv = [...R.feet];
+      this.st.rot = 0;
+      this.st.rotV = 0;
+      this.st.P = [this.st.w * (this.mode === 'embedded' ? 0.5 : 0.52), this.st.groundY];
+    }
   }
 
   setWebmCatalog(map) {
@@ -228,14 +260,25 @@ export class CatgirlPet {
     this.gfx.off = [0, 0];
     this.fxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Position feet comfortably near bottom-center (leaving room for speech bubble above & hint below in panel)
+    // Position feet (standing) or right-edge ledge anchor (side-peek mode)
     this.st.groundY = this.mode === 'embedded' ? h - 32 : h - 14;
-    this.st.P[0] = w * (this.mode === 'embedded' ? 0.5 : 0.52);
-    this.st.P[1] = this.st.groundY;
+    if (this.st.sideMode) {
+      this.st.piv = [356, SIDE.edge];
+      this.st.P[0] = w;
+      this.st.P[1] = h * 0.56;
+    } else {
+      this.st.piv = [...R.feet];
+      this.st.P[0] = w * (this.mode === 'embedded' ? 0.5 : 0.52);
+      this.st.P[1] = this.st.groundY;
+    }
   }
 
   figHeight() {
-    // Fit nicely inside the red box (~220..265px tall at scale 1.0)
+    if (this.st.sideMode) {
+      // Slightly larger head/shoulder scale when peeking out sideways from the sidebar!
+      const baseH = Math.min(this.st.h * 1.18, this.st.w * 1.05);
+      return clamp(baseH * this.config.scale, 180, Math.max(240, this.st.h * 1.45));
+    }
     const maxByBox = Math.min(this.st.h * 0.7, this.st.w * 1.15);
     return clamp(maxByBox * this.config.scale, 120, Math.max(180, this.st.h - 70));
   }
@@ -269,11 +312,13 @@ export class CatgirlPet {
   }
 
   hitTest(x, y) {
+    if (this.st.sideMode && x > this.st.w) return false;
     const [tx, ty] = this.toTex(x, y);
+    if (this.st.sideMode && ty > SIDE.edge + 18) return false;
     if (this.rig.opaque(tx, ty)) return true;
     // Also include ahoge & tail bounds for easier grab/petting
     if (tx >= 295 && tx <= 445 && ty >= 52 && ty <= 184) return true;
-    if (tx >= 435 && tx <= 605 && ty >= 875 && ty <= 1045) return true;
+    if (!this.st.sideMode && tx >= 435 && tx <= 605 && ty >= 875 && ty <= 1045) return true;
     return false;
   }
 
@@ -305,8 +350,8 @@ export class CatgirlPet {
       return;
     }
     if (ev.type === 'tuck') {
-      st.tuckTarget = ev.value ? 1 : 0;
-      this.say(this.speech.pick(ev.value ? 'tuck_edge' : 'wake'), 4);
+      this.setSideMode(!!ev.value);
+      this.say(this.speech.pick(ev.value ? 'tuck_edge' : 'wake'), 4, ev.value ? 'smug' : 'happy');
       return;
     }
 
@@ -436,12 +481,29 @@ export class CatgirlPet {
     this.st.faceHoldUntil = durationSec > 0 ? this.st.t + durationSec : 0;
   }
 
-  say(text, durationSec = 5.0) {
+  say(text, durationSec = 5.0, moodOverride = null) {
     if (!text || !this.config.speechEnabled) return;
+    const mood =
+      moodOverride ||
+      (this.st.asleep
+        ? 'sleep'
+        : this.st.workState === 'error' || this.st.wantFace === 'shock'
+          ? 'shock'
+          : this.st.workState === 'thinking' || this.st.workState === 'working' || this.st.wantFace === 'focus'
+            ? 'focus'
+            : this.st.workState === 'done' || this.st.wantFace === 'happy' || this.st.pat > 0.3
+              ? 'happy'
+              : 'smug');
+    this.bubbleEl.dataset.mood = mood;
     this.bubbleTextEl.textContent = text;
+    // Re-trigger shock shake smoothly on repeated error roasts
+    if (mood === 'shock') {
+      this.bubbleEl.classList.remove('visible');
+      void this.bubbleEl.offsetWidth;
+    }
     this.bubbleEl.classList.add('visible');
     this.st.bubbleUntil = this.st.t + durationSec;
-    this.st.talkUntil = this.st.t + Math.min(2.2, Math.max(0.9, text.length * 0.08));
+    this.st.talkUntil = this.st.t + Math.min(2.4, Math.max(0.95, text.length * 0.085));
   }
 
   hideBubble() {
@@ -449,13 +511,26 @@ export class CatgirlPet {
     this.st.bubbleUntil = 0;
   }
 
-  _setBadge(label) {
+  _setBadge(label, mood = null) {
     if (!this.statusBadgeEl) return;
     if (!label) {
       this.statusBadgeEl.classList.remove('visible');
       return;
     }
-    this.statusBadgeEl.textContent = label;
+    const resolvedMood =
+      mood ||
+      (this.st.asleep
+        ? 'sleep'
+        : this.st.workState === 'error'
+          ? 'shock'
+          : this.st.workState === 'done'
+            ? 'happy'
+            : this.st.workState === 'thinking' || this.st.workState === 'working'
+              ? 'focus'
+              : 'base');
+    this.statusBadgeEl.dataset.mood = resolvedMood;
+    if (this.statusBadgeTextEl) this.statusBadgeTextEl.textContent = label;
+    else this.statusBadgeEl.textContent = label;
     this.statusBadgeEl.classList.add('visible');
   }
 
@@ -800,10 +875,15 @@ export class CatgirlPet {
       else S.earR.v += (Math.random() < 0.5 ? 1 : -1) * 2.2;
     }
 
-    // 8. Hop, squash-stretch, rotation & edge tuck
-    st.tuck = lerp(st.tuck, st.tuckTarget, Math.min(1, dt * 5));
-    const peekTarget = st.tuck > 0.4 && st.ptrOver ? 1 : 0;
-    st.peek = lerp(st.peek, peekTarget, Math.min(1, dt * 7));
+    // 8. Hop, squash-stretch, rotation & witch-paintbox 90° side-edge peek motion
+    st.tuck = lerp(st.tuck, st.tuckTarget, Math.min(1, dt * 6));
+    const wantPeek =
+      st.ptrOver ||
+      st.dragging ||
+      st.workState !== 'idle' ||
+      t < st.bubbleUntil ||
+      st.pat > 0.05;
+    st.sidePeek = lerp(st.sidePeek, st.asleep ? 0.34 : wantPeek ? 1.0 : 0.72, Math.min(1, dt * 5.2));
 
     if (st.hopY < 0 || st.hopVy !== 0) {
       st.hopVy += 980 * dt;
@@ -811,7 +891,7 @@ export class CatgirlPet {
       if (st.hopY >= 0) {
         st.hopY = 0;
         st.hopVy = 0;
-        st.sqV = -4.2; // soft landing squish!
+        st.sqV = -4.2;
       }
     }
     st.hopX = lerp(st.hopX + st.hopVx * dt, 0, Math.min(1, dt * 5.5));
@@ -822,22 +902,33 @@ export class CatgirlPet {
     st.sqV += sqA * dt;
     st.sq = clamp(st.sq + st.sqV * dt, 0.82, 1.18);
 
-    // Whole-body rotation spring
-    const rotTarget = st.dragging
-      ? clamp(-st.dragVelX * 0.014, -0.28, 0.28)
-      : st.tuck > 0.05
-        ? -0.26 * st.tuck * (1 - st.peek * 0.45)
+    // Whole-body rotation spring (-90° sideways in Side-Edge Peek mode!)
+    const rotTarget = st.sideMode
+      ? -Math.PI / 2 + (st.dragging ? clamp(-st.dragVelX * 0.008, -0.14, 0.14) : 0)
+      : st.dragging
+        ? clamp(-st.dragVelX * 0.014, -0.28, 0.28)
         : 0;
     const rotA = (st.dragging ? 42 : 75) * (rotTarget - st.rot) - (st.dragging ? 6.5 : 10) * st.rotV;
     st.rotV += rotA * dt;
-    st.rot = clamp(st.rot + st.rotV * dt, -0.45, 0.45);
+    st.rot = st.sideMode
+      ? clamp(st.rot + st.rotV * dt, -Math.PI / 2 - 0.35, -Math.PI / 2 + 0.35)
+      : clamp(st.rot + st.rotV * dt, -0.45, 0.45);
 
-    // Anchor screen position P (center + optional hop + edge tuck shift)
-    const anchorFrac = this.mode === 'embedded' ? 0.5 : 0.52;
-    const baseX = st.w * anchorFrac + st.tuck * (st.w * 0.34) * (1 - st.peek * 0.55) + st.hopX;
-    const baseY = st.groundY + st.hopY - (st.dragging ? 12 : 0);
-    st.P[0] = lerp(st.P[0], baseX, Math.min(1, dt * 14));
-    st.P[1] = lerp(st.P[1], baseY, Math.min(1, dt * 20));
+    // Anchor screen position P
+    if (st.sideMode) {
+      const s = this.spriteScale();
+      // Slide into the right edge when idle/sleeping; lean all the way out to SIDE.edge when peeking!
+      const hideDist = (SIDE.edge - SIDE.hide) * s * (1 - st.sidePeek);
+      const hopPull = st.hopY * 0.35; // hopping leans slightly further left out of the border!
+      st.P[0] = lerp(st.P[0], st.w + hideDist + hopPull, Math.min(1, dt * 12));
+      st.P[1] = lerp(st.P[1], st.h * 0.56, Math.min(1, dt * 14));
+    } else {
+      const anchorFrac = this.mode === 'embedded' ? 0.5 : 0.52;
+      const baseX = st.w * anchorFrac + st.hopX;
+      const baseY = st.groundY + st.hopY - (st.dragging ? 12 : 0);
+      st.P[0] = lerp(st.P[0], baseX, Math.min(1, dt * 14));
+      st.P[1] = lerp(st.P[1], baseY, Math.min(1, dt * 20));
+    }
 
     // Hover glow
     st.hoverGlow = lerp(st.hoverGlow, st.ptrOver && !st.dragging ? 1 : 0, Math.min(1, dt * 9));

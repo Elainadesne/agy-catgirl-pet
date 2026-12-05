@@ -8,11 +8,52 @@
 </head>
 <body>
   <div id="pet-stage" class="pet-stage">
-    <div id="pet-bubble" class="pet-bubble"><span id="pet-bubble-text"></span></div>
+    <div id="pet-bubble" class="pet-bubble" data-mood="smug">
+      <div class="bubble-ears" aria-hidden="true">
+        <svg class="bubble-ear" viewBox="0 0 22 13">
+          <path class="ear-outer" d="M2,13 L6,2 L17,11 Z" />
+          <path class="ear-inner" d="M5,11.5 L7.2,5.4 L13.2,10.5 Z" />
+        </svg>
+        <svg class="bubble-ear" viewBox="0 0 22 13">
+          <path class="ear-outer" d="M5,11 L15,3 L20,13 Z" />
+          <path class="ear-inner" d="M8.5,10.5 L14.5,6 L17.2,11.5 Z" />
+        </svg>
+      </div>
+      <svg class="bubble-star" viewBox="0 0 20 20" aria-hidden="true">
+        <defs>
+          <linearGradient id="gStar" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#7ce4ff" />
+            <stop offset="50%" stop-color="#c696ff" />
+            <stop offset="100%" stop-color="#ff9cd4" />
+          </linearGradient>
+        </defs>
+        <path fill="url(#gStar)" stroke="#1b1830" stroke-width="1.2" d="M10,1 L12.4,7.6 L19,10 L12.4,12.4 L10,19 L7.6,12.4 L1,10 L7.6,7.6 Z" />
+      </svg>
+      <div class="pet-bubble-body"><span id="pet-bubble-text"></span></div>
+      <svg class="bubble-paw" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="7" cy="9" r="2.3" /><circle cx="12" cy="7" r="2.3" /><circle cx="17" cy="9" r="2.3" />
+        <path d="M12,11.2 C8.8,11.2 6.8,13.6 7.4,16.2 C8,18.4 10,18.8 12,18.2 C14,18.8 16,18.4 16.6,16.2 C17.2,13.6 15.2,11.2 12,11.2 Z" />
+      </svg>
+      <div class="bubble-shimmer" aria-hidden="true"></div>
+      <svg class="bubble-tail-down" viewBox="0 0 18 12" aria-hidden="true">
+        <path class="bubble-tail-path" d="M2,0 C4,6 7,10 10,11 C10,7 12,3 16,0" />
+      </svg>
+      <svg class="bubble-tail-right" viewBox="0 0 12 18" aria-hidden="true">
+        <path class="bubble-tail-path" d="M0,2 C6,4 10,7 11,10 C7,10 3,12 0,16" />
+      </svg>
+    </div>
+
     <canvas id="pet-gl" class="pet-canvas"></canvas>
     <canvas id="pet-fx" class="pet-canvas"></canvas>
     <video id="pet-video" class="pet-video" muted playsinline></video>
-    <div id="pet-badge" class="pet-badge"></div>
+
+    <div id="pet-badge" class="pet-badge" data-mood="base">
+      <svg class="badge-paw" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="7" cy="9" r="2.4" /><circle cx="12" cy="7" r="2.4" /><circle cx="17" cy="9" r="2.4" />
+        <path d="M12,11.2 C8.8,11.2 6.8,13.6 7.4,16.2 C8,18.4 10,18.8 12,18.2 C14,18.8 16,18.4 16.6,16.2 C17.2,13.6 15.2,11.2 12,11.2 Z" />
+      </svg>
+      <span id="pet-badge-text"></span>
+    </div>
   </div>
   <script type="module" src="/renderer/overlay.js"></script>
 </body>
