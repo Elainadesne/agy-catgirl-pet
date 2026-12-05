@@ -57,6 +57,7 @@ export class CatgirlPet {
     this.mode = opts.mode || 'embedded'; // 'overlay' | 'embedded'
     this.onHitChange = opts.onHitChange || null;
     this.onRequestContextMenu = opts.onRequestContextMenu || null;
+    this.onDragWindowStart = opts.onDragWindowStart || null;
     this.onDragWindow = opts.onDragWindow || null;
     this.onDragWindowEnd = opts.onDragWindowEnd || null;
 
@@ -926,10 +927,48 @@ export class CatgirlPet {
     const el = this.root;
 
     const reportHit = (hit) => {
-      if (hit !== this._lastReportedHit) {
+      if (hit !== this._lastReportedHit || (hit && !this._hitSynced)) {
         this._lastReportedHit = hit;
+        this._hitSynced = true;
         if (this.onHitChange) this.onHitChange(hit);
       }
+    };
+
+    this.resetHitState = () => {
+      this._lastReportedHit = null;
+      this._hitSynced = false;
+      if (this.st.dragging) {
+        this.st.dragging = false;
+      }
+    };
+
+    this.setRenderPaused = (paused) => {
+      this._paused = !!paused;
+      if (this._paused) {
+        this.st.ptrOver = false;
+        this.st.hoverGlow = 0;
+        if (this.videoEl && !this.videoEl.paused) {
+          try {
+            this.videoEl.pause();
+          } catch {}
+        }
+        if (this.gfx && !this.gfx.gl.isContextLost()) {
+          const gl = this.gfx.gl;
+          gl.clearColor(0, 0, 0, 0);
+          gl.clear(gl.COLOR_BUFFER_BIT);
+        }
+        this.fxCtx?.clearRect(0, 0, this.st.w, this.st.h);
+      }
+    };
+
+    this.updateExternalCursor = (x, y) => {
+      if (this._paused || this.st.dragging) return;
+      this.st.ptr = [x, y];
+      const hit = this.hitTest(x, y);
+      this.st.ptrOver = hit;
+      const topEl = document.elementFromPoint(x, y);
+      const overUi = !!topEl?.closest?.('.pet-menu, .pet-bubble.interactive, .pet-hud');
+      reportHit(hit || overUi);
     };
 
     const getLocal = (e) => {
@@ -937,14 +976,20 @@ export class CatgirlPet {
       return [e.clientX - rect.left, e.clientY - rect.top];
     };
 
+    el.addEventListener('pointerenter', () => {
+      this._lastReportedHit = null;
+      this._hitSynced = false;
+    });
+
     el.addEventListener('pointermove', (e) => {
+      if (this._paused) return;
       const [x, y] = getLocal(e);
       this.st.ptr = [x, y];
       const hit = this.hitTest(x, y);
       this.st.ptrOver = hit;
 
-      // Keep interactive if hovering catgirl, dragging, or hovering visible menu
-      const overUi = !!e.target?.closest?.('.pet-menu, .pet-bubble.interactive');
+      // Keep interactive if hovering catgirl, dragging, or hovering visible menu / HUD
+      const overUi = !!e.target?.closest?.('.pet-menu, .pet-bubble.interactive, .pet-hud');
       reportHit(hit || overUi || this.st.dragging);
 
       if (this.st.dragging) {
@@ -953,9 +998,14 @@ export class CatgirlPet {
         this.st.dragLastScreen = [e.screenX, e.screenY];
         this.st.dragVelX = lerp(this.st.dragVelX, dx, 0.45);
         if (Math.hypot(e.screenX - this.st.dragStartScreen[0], e.screenY - this.st.dragStartScreen[1]) > 5) {
-          this.st.dragMoved = true;
+          if (!this.st.dragMoved) {
+            this.st.dragMoved = true;
+            if (this.mode === 'overlay' && this.onDragWindowStart) {
+              this.onDragWindowStart();
+            }
+          }
         }
-        if (this.mode === 'overlay' && this.onDragWindow) {
+        if (this.mode === 'overlay' && this.st.dragMoved && this.onDragWindow && !this.onDragWindowStart) {
           this.onDragWindow(dx, dy);
         } else if (this.mode === 'embedded') {
           this.st.P[0] = clamp(this.st.P[0] + dx, 48, this.st.w - 48);
@@ -982,6 +1032,7 @@ export class CatgirlPet {
     });
 
     el.addEventListener('pointerdown', (e) => {
+      if (this._paused) return;
       if (e.button === 2) return; // contextmenu handles right-click
       const [x, y] = getLocal(e);
       if (!this.hitTest(x, y)) return;
@@ -1030,6 +1081,12 @@ export class CatgirlPet {
 
     el.addEventListener('pointerup', endDrag);
     el.addEventListener('pointercancel', endDrag);
+    window.addEventListener('pointerup', endDrag);
+    window.addEventListener('blur', () => {
+      if (this.st.dragging) endDrag({ pointerId: -1 });
+      this._lastReportedHit = null;
+      this._hitSynced = false;
+    });
 
     el.addEventListener('contextmenu', (e) => {
       const [x, y] = getLocal(e);
@@ -1097,8 +1154,10 @@ export class CatgirlPet {
     const dt = Math.min(0.05, Math.max(0.001, (now - this._lastTs) / 1000));
     this._lastTs = now;
 
-    this._update(dt);
-    this._render();
+    if (!this._paused) {
+      this._update(dt);
+      this._render();
+    }
 
     this._raf = requestAnimationFrame((ts) => this._loop(ts));
   }

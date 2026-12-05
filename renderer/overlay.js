@@ -3,8 +3,10 @@ import { CatgirlPet } from './pet-engine/pet-controller.js';
 const desktop = window.petDesktop || null;
 const serverUrl = desktop?.serverUrl || '';
 
+const stageEl = document.getElementById('pet-stage');
+
 const pet = new CatgirlPet({
-  root: document.getElementById('pet-stage'),
+  root: stageEl,
   glCanvas: document.getElementById('pet-gl'),
   fxCanvas: document.getElementById('pet-fx'),
   bubbleEl: document.getElementById('pet-bubble'),
@@ -16,6 +18,7 @@ const pet = new CatgirlPet({
   webmBase: `${serverUrl}/assets/webm/`,
   mode: desktop ? 'overlay' : 'embedded',
   onHitChange: (hit) => desktop?.setIgnore(!hit),
+  onDragWindowStart: () => desktop?.dragStart(),
   onDragWindow: (dx, dy) => desktop?.dragDelta(dx, dy),
   onDragWindowEnd: () => desktop?.dragEnd(),
   onRequestContextMenu: () => desktop?.openContextMenu(),
@@ -64,6 +67,11 @@ async function boot() {
   }
   connectStream();
 
+  desktop?.onCursorPoint?.((pt) => {
+    if (!pt || typeof pt.x !== 'number' || typeof pt.y !== 'number') return;
+    pet.updateExternalCursor?.(pt.x, pt.y);
+  });
+
   // Listen to Electron tray / context menu commands
   desktop?.onDesktopCommand((cmd) => {
     if (!cmd) return;
@@ -75,6 +83,13 @@ async function boot() {
       pet.handleAgyEvent({ type: 'tuck', value: !!cmd.value });
     } else if (cmd.type === 'side-pose') {
       pet.applyConfig({ tuckEdge: !!cmd.tuckEdge, sidePose: cmd.sidePose || 'auto' });
+    } else if (cmd.type === 'reset-hit') {
+      pet.resetHitState?.();
+    } else if (cmd.type === 'set-visible') {
+      const vis = !!cmd.visible;
+      stageEl.style.visibility = vis ? 'visible' : 'hidden';
+      pet.setRenderPaused?.(!vis);
+      pet.resetHitState?.();
     }
   });
 }

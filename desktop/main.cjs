@@ -44,7 +44,11 @@ let tray = null;
 let tracker = null;
 let ignoreMouse = true;
 let userHidden = false;
+let overlayVisible = false;
 let dragging = false;
+let dragTimer = null;
+let dragStartCursor = null;
+let dragStartBounds = null;
 let lastAgyInfo = { found: false, minimized: false, active: false, dpi: 96, rect: null };
 
 let cfg = {
@@ -81,7 +85,42 @@ function setIgnore(ignore) {
   if (!win || win.isDestroyed()) return;
   if (ignoreMouse === ignore) return;
   ignoreMouse = ignore;
-  win.setIgnoreMouseEvents(ignore, { forward: true });
+  if (ignore) {
+    win.setIgnoreMouseEvents(true, { forward: true });
+  } else {
+    win.setIgnoreMouseEvents(false);
+  }
+}
+
+function stopDragLoop() {
+  if (dragTimer) {
+    clearInterval(dragTimer);
+    dragTimer = null;
+  }
+  dragging = false;
+  dragStartCursor = null;
+  dragStartBounds = null;
+}
+
+function getAgyDipRect() {
+  if (!lastAgyInfo.found || !lastAgyInfo.rect) return null;
+  const pr = lastAgyInfo.rect;
+  try {
+    return screen.screenToDipRect(win || null, {
+      x: pr.left,
+      y: pr.top,
+      width: Math.max(100, pr.right - pr.left),
+      height: Math.max(100, pr.bottom - pr.top),
+    });
+  } catch {
+    const scale = (lastAgyInfo.dpi || 96) / 96;
+    return {
+      x: Math.round(pr.left / scale),
+      y: Math.round(pr.top / scale),
+      width: Math.round((pr.right - pr.left) / scale),
+      height: Math.round((pr.bottom - pr.top) / scale),
+    };
+  }
 }
 
 function postJson(urlPath, body) {
@@ -151,29 +190,16 @@ function computeTargetBounds() {
   const primary = screen.getPrimaryDisplay().workArea;
 
   if (cfg.anchorMode === 'attach-agy' && lastAgyInfo.found && lastAgyInfo.rect) {
-    // Convert physical Win32 DWM bounds to Electron DIP bounds accurately across multi-DPI monitors
-    const pr = lastAgyInfo.rect;
-    let dip;
-    try {
-      dip = screen.screenToDipRect(win || null, {
-        x: pr.left,
-        y: pr.top,
-        width: Math.max(100, pr.right - pr.left),
-        height: Math.max(100, pr.bottom - pr.top),
-      });
-    } catch {
-      const scale = (lastAgyInfo.dpi || 96) / 96;
-      dip = {
-        x: Math.round(pr.left / scale),
-        y: Math.round(pr.top / scale),
-        width: Math.round((pr.right - pr.left) / scale),
-        height: Math.round((pr.bottom - pr.top) / scale),
-      };
-    }
-
+    const dip = getAgyDipRect();
     const rightGap = cfg.tuckEdge ? 0 : RIGHT_GAP;
-    const x = Math.round(dip.x + dip.width - width - rightGap + (cfg.tuckEdge ? 0 : cfg.offsetX || 0));
-    const y = Math.round(dip.y + dip.height - height - BOTTOM_GAP + (cfg.offsetY || 0));
+    const rawX = Math.round(dip.x + dip.width - width - rightGap + (cfg.tuckEdge ? 0 : cfg.offsetX || 0));
+    const rawY = Math.round(dip.y + dip.height - height - BOTTOM_GAP + (cfg.offsetY || 0));
+    const minX = Math.round(dip.x);
+    const maxX = Math.round(dip.x + Math.max(0, dip.width - width));
+    const minY = Math.round(dip.y);
+    const maxY = Math.round(dip.y + Math.max(0, dip.height - height));
+    const x = Math.max(minX, Math.min(maxX, rawX));
+    const y = Math.max(minY, Math.min(maxY, rawY));
     return { x, y, width, height };
   }
 
@@ -191,18 +217,37 @@ function computeTargetBounds() {
   return { x, y, width, height };
 }
 
+function setOverlayHidden() {
+  if (!win || win.isDestroyed() || !overlayVisible) return;
+  overlayVisible = false;
+  stopDragLoop();
+  setIgnore(true);
+  win.webContents.send('pet:command', { type: 'set-visible', visible: false });
+}
+
+function setOverlayShown() {
+  if (!win || win.isDestroyed() || overlayVisible) return;
+  overlayVisible = true;
+  win.webContents.send('pet:command', { type: 'set-visible', visible: true });
+}
+
 function syncWindowPositionAndVisibility() {
   if (!win || win.isDestroyed() || dragging) return;
 
   if (userHidden) {
-    if (win.isVisible()) win.hide();
+    setOverlayHidden();
     return;
   }
 
-  if (cfg.anchorMode === 'attach-agy' && lastAgyInfo.found) {
-    const shouldShow = !lastAgyInfo.minimized && lastAgyInfo.active;
-    if (!shouldShow) {
-      if (win.isVisible()) win.hide();
+  if (cfg.anchorMode === 'attach-agy') {
+    if (!lastAgyInfo.found || lastAgyInfo.minimized || !lastAgyInfo.active || !lastAgyInfo.rect) {
+      setOverlayHidden();
+      return;
+    }
+    const { width, height } = winDims();
+    const dip = getAgyDipRect();
+    if (!dip || dip.width < width + 24 || dip.height < height + 24) {
+      setOverlayHidden();
       return;
     }
   }
@@ -212,11 +257,7 @@ function syncWindowPositionAndVisibility() {
   if (cur.x !== next.x || cur.y !== next.y || cur.width !== next.width || cur.height !== next.height) {
     win.setBounds(next, false);
   }
-  if (!win.isVisible()) {
-    win.showInactive();
-    win.setAlwaysOnTop(true, 'screen-saver');
-    win.setSkipTaskbar(true);
-  }
+  setOverlayShown();
 }
 
 function saveConfigPatch(patch) {
@@ -362,16 +403,40 @@ async function createPetWindow() {
   win.setIgnoreMouseEvents(true, { forward: true });
 
   await win.loadURL(`${SERVER_URL}/overlay`);
+  // Show once at startup and toggle visibility in renderer so we never call win.hide()/showInactive()
+  // on a focusable:false transparent window (which breaks Win32/Chromium pointerdown routing in Electron 35).
   win.showInactive();
+  win.setAlwaysOnTop(true, 'screen-saver');
+  win.setSkipTaskbar(true);
+  overlayVisible = true;
+  syncWindowPositionAndVisibility();
 
-  // Safety click-through watchdog: re-enable ignore if pointer leaves window bounds
+  // Win32 GetCursorPos-backed hit poller & click-through watchdog:
+  // Recovers hover/click hit-testing even if screen recorders or overlays interfere with { forward: true }.
+  let lastSentLx = -9999;
+  let lastSentLy = -9999;
   const cursorWatchdog = setInterval(() => {
-    if (!win || win.isDestroyed() || dragging || ignoreMouse) return;
+    if (!win || win.isDestroyed() || !overlayVisible || dragging) return;
     const pt = screen.getCursorScreenPoint();
     const b = win.getBounds();
     const inside = pt.x >= b.x && pt.x <= b.x + b.width && pt.y >= b.y && pt.y <= b.y + b.height;
-    if (!inside) setIgnore(true);
-  }, 140);
+    if (!inside) {
+      lastSentLx = -9999;
+      lastSentLy = -9999;
+      if (!ignoreMouse) {
+        setIgnore(true);
+        win.webContents.send('pet:command', { type: 'reset-hit' });
+      }
+      return;
+    }
+    const lx = Math.round(pt.x - b.x);
+    const ly = Math.round(pt.y - b.y);
+    if (lx !== lastSentLx || ly !== lastSentLy) {
+      lastSentLx = lx;
+      lastSentLy = ly;
+      win.webContents.send('pet:cursor', { x: lx, y: ly });
+    }
+  }, 45);
 
   // Periodic config sync from server (handles edits made inside AGY Aux Pane!)
   const cfgSync = setInterval(async () => {
@@ -396,6 +461,7 @@ async function createPetWindow() {
   win.on('closed', () => {
     clearInterval(cursorWatchdog);
     clearInterval(cfgSync);
+    stopDragLoop();
     win = null;
   });
 }
@@ -418,34 +484,59 @@ ipcMain.on('pet:set-ignore', (_e, ignore) => {
   if (!dragging) setIgnore(!!ignore);
 });
 
-ipcMain.on('pet:drag-delta', (_e, { dx, dy }) => {
+ipcMain.on('pet:drag-start', () => {
   if (!win || win.isDestroyed()) return;
   dragging = true;
   setIgnore(false);
+  dragStartCursor = screen.getCursorScreenPoint();
+  dragStartBounds = win.getBounds();
+  if (dragTimer) clearInterval(dragTimer);
+  dragTimer = setInterval(() => {
+    if (!dragging || !win || win.isDestroyed() || !dragStartCursor || !dragStartBounds) {
+      stopDragLoop();
+      return;
+    }
+    const pt = screen.getCursorScreenPoint();
+    const nx = Math.round(dragStartBounds.x + (pt.x - dragStartCursor.x));
+    const ny = Math.round(dragStartBounds.y + (pt.y - dragStartCursor.y));
+    const cur = win.getBounds();
+    if (cur.x !== nx || cur.y !== ny) {
+      win.setBounds({ x: nx, y: ny, width: dragStartBounds.width, height: dragStartBounds.height }, false);
+    }
+  }, 16);
+});
+
+ipcMain.on('pet:drag-delta', (_e, { dx, dy }) => {
+  if (!win || win.isDestroyed() || dragTimer) return;
+  dragging = true;
+  setIgnore(false);
   const b = win.getBounds();
-  win.setBounds({ x: b.x + dx, y: b.y + dy, width: b.width, height: b.height }, false);
+  win.setBounds({ x: Math.round(b.x + dx), y: Math.round(b.y + dy), width: b.width, height: b.height }, false);
 });
 
 ipcMain.on('pet:drag-end', () => {
   if (!win || win.isDestroyed()) return;
-  dragging = false;
+  const wasDragging = dragging;
+  stopDragLoop();
+  if (!wasDragging) return;
   const b = win.getBounds();
 
   if (cfg.anchorMode === 'attach-agy' && lastAgyInfo.found && lastAgyInfo.rect) {
-    const base = computeTargetBounds();
-    const baseNoOffX = base.x - (cfg.offsetX || 0);
-    const baseNoOffY = base.y - (cfg.offsetY || 0);
+    const { width, height } = winDims();
+    const dip = getAgyDipRect();
+    const baseNoOffX = Math.round(dip.x + dip.width - width - RIGHT_GAP);
+    const baseNoOffY = Math.round(dip.y + dip.height - height - BOTTOM_GAP);
     const newOffX = b.x - baseNoOffX;
     const newOffY = b.y - baseNoOffY;
     // If dragged right up against the AGY right border, snap into edge-tuck peek!
     const nearRightEdge = newOffX > 36;
     saveConfigPatch({
-      offsetX: nearRightEdge ? 14 : newOffX,
+      offsetX: nearRightEdge ? 0 : newOffX,
       offsetY: newOffY,
       tuckEdge: nearRightEdge,
     });
     if (nearRightEdge) {
-      win.webContents.send('pet:command', { type: 'tuck', value: true });
+      win.webContents.send('pet:command', { type: 'side-pose', tuckEdge: true, sidePose: cfg.sidePose || 'auto' });
     }
   } else {
     saveConfigPatch({ desktopX: b.x, desktopY: b.y });

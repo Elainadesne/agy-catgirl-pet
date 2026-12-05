@@ -52,10 +52,17 @@ public static class AgyWinTrack {
             GetWindowText(hWnd, sb, 256);
             string title = sb.ToString();
 
-            bool match = pname.IndexOf("antigravity", StringComparison.OrdinalIgnoreCase) >= 0
-                      || title.IndexOf("antigravity", StringComparison.OrdinalIgnoreCase) >= 0;
+            bool match = pname.IndexOf("antigravity", StringComparison.OrdinalIgnoreCase) >= 0;
             if (!match) return true;
             if (title.IndexOf("agy-catgirl-pet", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+
+            if (IsIconic(hWnd)) {
+                if (bestHwnd == IntPtr.Zero) {
+                    bestHwnd = hWnd;
+                    bestArea = 0;
+                }
+                return true;
+            }
 
             RECT r;
             int hr = DwmGetWindowAttribute(hWnd, 9, out r, Marshal.SizeOf(typeof(RECT)));
