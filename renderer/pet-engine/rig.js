@@ -7,7 +7,7 @@ import { gridMesh } from './gl.js';
 export const TW = 720;
 export const TH = 1160;
 
-export const FACE = { x: 192, y: 372, w: 326, h: 178 };
+export const FACE = { x: 152, y: 312, w: 396, h: 244 };
 export const AHOGE = { x: 302, y: 50, w: 142, h: 134 };
 export const TAIL = { x: 416, y: 868, w: 200, h: 188 };
 

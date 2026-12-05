@@ -689,8 +689,13 @@ export class CatgirlPet {
     if (st.bubbleUntil > 0 && t >= st.bubbleUntil) {
       this.hideBubble();
     }
-    const talkTarget = t < st.talkUntil && !st.asleep ? (Math.sin(t * 24) > -0.15 ? 0.92 : 0.0) : 0;
-    st.expr.talk = lerp(st.expr.talk, talkTarget, Math.min(1, dt * 26));
+    const talkTarget =
+      t < st.talkUntil && !st.asleep && st.expr.shock < 0.35
+        ? Math.sin(t * 15) > -0.25
+          ? 0.96
+          : 0.0
+        : 0;
+    st.expr.talk = lerp(st.expr.talk, talkTarget, Math.min(1, dt * 24));
 
     // 2. Work state expiry & idle sleep counter
     if (st.workState !== 'idle' && st.workUntil > 0 && t >= st.workUntil) {
