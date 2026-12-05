@@ -55,6 +55,7 @@ let cfg = {
   desktopX: null,
   desktopY: null,
   tuckEdge: false,
+  sidePose: 'auto',
   speechEnabled: true,
   ambientEnabled: true,
   motionEnabled: true,
@@ -169,7 +170,7 @@ function computeTargetBounds() {
       };
     }
 
-    const rightGap = cfg.tuckEdge ? 2 : RIGHT_GAP;
+    const rightGap = cfg.tuckEdge ? 0 : RIGHT_GAP;
     const x = Math.round(dip.x + dip.width - width - rightGap + (cfg.tuckEdge ? 0 : cfg.offsetX || 0));
     const y = Math.round(dip.y + dip.height - height - BOTTOM_GAP + (cfg.offsetY || 0));
     return { x, y, width, height };
@@ -235,11 +236,39 @@ function buildContextMenu() {
       click: () => win?.webContents.send('pet:command', { type: 'toggle-sleep' }),
     },
     {
-      label: cfg.tuckEdge ? '退出侧边趴边模式（站回地面）' : '切换侧边趴边模式（90° 露肩探头）',
+      label: '侧边栏：智能探头（闲置只露耳朵 / 干活露脑袋）',
+      type: 'radio',
+      checked: !!cfg.tuckEdge && cfg.sidePose === 'auto',
       click: () => {
-        const next = !cfg.tuckEdge;
-        saveConfigPatch({ tuckEdge: next, offsetX: 0 });
-        win?.webContents.send('pet:command', { type: 'tuck', value: next });
+        saveConfigPatch({ tuckEdge: true, sidePose: 'auto', offsetX: 0 });
+        win?.webContents.send('pet:command', { type: 'side-pose', tuckEdge: true, sidePose: 'auto' });
+      },
+    },
+    {
+      label: '侧边栏：完全不管（只露耳朵 + 小手）',
+      type: 'radio',
+      checked: !!cfg.tuckEdge && cfg.sidePose === 'ears',
+      click: () => {
+        saveConfigPatch({ tuckEdge: true, sidePose: 'ears', offsetX: 0 });
+        win?.webContents.send('pet:command', { type: 'side-pose', tuckEdge: true, sidePose: 'ears' });
+      },
+    },
+    {
+      label: '侧边栏：露出脑袋（常驻探头 + 小手）',
+      type: 'radio',
+      checked: !!cfg.tuckEdge && cfg.sidePose === 'head',
+      click: () => {
+        saveConfigPatch({ tuckEdge: true, sidePose: 'head', offsetX: 0 });
+        win?.webContents.send('pet:command', { type: 'side-pose', tuckEdge: true, sidePose: 'head' });
+      },
+    },
+    {
+      label: '全身站立（站回右下角红框）',
+      type: 'radio',
+      checked: !cfg.tuckEdge,
+      click: () => {
+        saveConfigPatch({ tuckEdge: false, offsetX: 0 });
+        win?.webContents.send('pet:command', { type: 'side-pose', tuckEdge: false, sidePose: cfg.sidePose || 'auto' });
       },
     },
     { type: 'separator' },
@@ -342,6 +371,7 @@ async function createPetWindow() {
       latest.scale !== cfg.scale ||
       latest.anchorMode !== cfg.anchorMode ||
       latest.tuckEdge !== cfg.tuckEdge ||
+      latest.sidePose !== cfg.sidePose ||
       latest.offsetX !== cfg.offsetX ||
       latest.offsetY !== cfg.offsetY;
     Object.assign(cfg, latest);

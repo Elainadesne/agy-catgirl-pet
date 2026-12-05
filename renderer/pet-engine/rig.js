@@ -10,10 +10,10 @@ export const TH = 1160;
 export const FACE = { x: 152, y: 312, w: 396, h: 244 };
 export const AHOGE = { x: 302, y: 50, w: 142, h: 134 };
 export const TAIL = { x: 416, y: 868, w: 200, h: 188 };
-export const SIDE_ARMS = { x: 130, y: 528, w: 460, h: 128 };
+export const SIDE_ARMS = { x: 174, y: 588, w: 378, h: 80 };
 // Witch-paintbox style side-edge peek rows (texture Y):
-// edge: ledge line where shoulders/forearms rest; hide: tucked deeper when idle/sleeping
-export const SIDE = { edge: 636, hide: 372, gone: 52 };
+// edge: full head + shoulders out; ears: only cat ears & ahoge peeking while paws remain pinned on edge!
+export const SIDE = { edge: 636, ears: 276, gone: 52 };
 
 export const R = {
   neck: [354, 566],
@@ -308,6 +308,21 @@ export class CatRig {
     for (const P of Object.values(this.parts)) {
       if (P.sideOnly && !st.sideMode) continue;
       const m = P.mesh;
+      if (P.sideOnly) {
+        // Gripping paws ALWAYS stay pinned flush along st.sideEdgeX even when her head ducks back to "ears only"!
+        const cS = Math.cos(-Math.PI / 2);
+        const sS = Math.sin(-Math.PI / 2);
+        const pawNudge = st.pawNudge || 0;
+        const edgeX = st.sideEdgeX ?? st.w;
+        const centerY = st.sideCenterY ?? st.P[1];
+        for (let k = 0; k < m.n; k++) {
+          const lx = (m.rest[k * 2] - 356) * s;
+          const ly = (m.rest[k * 2 + 1] - SIDE.edge) * s;
+          m.pos[k * 2] = edgeX + lx * cS - ly * sS + pawNudge;
+          m.pos[k * 2 + 1] = centerY + lx * sS + ly * cS;
+        }
+        continue;
+      }
       const sp = S[P.spring];
       const a = sp ? sp.x : 0;
       const wh = P.w.head;
@@ -329,8 +344,19 @@ export class CatRig {
   }
 
   draw(gfx, T, st, alpha = 1, glow = 0) {
+    const gl = gfx.gl;
     const side = !!st.sideMode;
-    // 1. Soft floor shadow (standing mode only)
+
+    // In Side-Edge Peek mode, scissor-clip body/face/ahoge strictly to x <= st.sideEdgeX
+    // so shoulders (or face in "ears only" mode) stay cleanly hidden behind the sidebar edge,
+    // while her two gripping paws draw AFTER disabling scissor so her fingertips hook over the edge!
+    if (side) {
+      const edgePx = Math.max(0, Math.round((st.sideEdgeX ?? st.w) * (st.dpr || 1)));
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(0, 0, edgePx, gl.canvas.height);
+    }
+
+    // 1. Soft floor shadow & tail (standing mode only)
     if (!side) {
       const lift = Math.max(0, st.groundY - st.P[1]);
       const shAlpha = clamp(1 - lift / 140, 0, 1) * 0.65 * alpha;
@@ -338,7 +364,6 @@ export class CatRig {
         gfx.upload(this.shadow);
         gfx.draw(this.shadow, T.shadow, shAlpha);
       }
-      // 2. Fluffy cat tail BEHIND body (standing mode only)
       const tailMesh = this.parts.tail.mesh;
       gfx.upload(tailMesh);
       gfx.draw(tailMesh, T.tail, alpha);
@@ -378,11 +403,14 @@ export class CatRig {
     gfx.upload(ahMesh);
     gfx.draw(ahMesh, T.ahoge, alpha);
 
-    // 7. In Side-Edge Peek mode: render forearms/hands layer resting flush on the ledge (if available)
-    if (side && T.sideArms) {
-      const armsMesh = this.parts.sideArms.mesh;
-      gfx.upload(armsMesh);
-      gfx.draw(armsMesh, T.sideArms, alpha);
+    // 7. Disable scissor and render ALWAYS-PINNED gripping paws hooking over the sidebar edge!
+    if (side) {
+      gl.disable(gl.SCISSOR_TEST);
+      if (T.sideArms) {
+        const armsMesh = this.parts.sideArms.mesh;
+        gfx.upload(armsMesh);
+        gfx.draw(armsMesh, T.sideArms, alpha);
+      }
     }
   }
 }

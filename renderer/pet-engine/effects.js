@@ -230,8 +230,8 @@ export class PetEffects {
       ctx.restore();
     }
 
-    // 4. Sleep nose bubble
-    if (st.asleep) {
+    // 4. Sleep nose bubble (skip when her face is tucked behind the sidebar in ears-only mode!)
+    if (st.asleep && (!st.sideMode || st.sidePeek > 0.55)) {
       const [fx, fy] = anchors.faceCenter;
       const br = (Math.sin(this.bubblePhase * ((Math.PI * 2) / 3.8)) + 1) * 0.5;
       const rad = 5 + br * 6.5;

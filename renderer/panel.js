@@ -40,7 +40,10 @@ const chkAmbient = document.getElementById('chk-ambient');
 const chkMotion = document.getElementById('chk-motion');
 const modeAttach = document.getElementById('mode-attach');
 const modeDesktop = document.getElementById('mode-desktop');
-const btnTuck = document.getElementById('btn-tuck');
+const poseStand = document.getElementById('pose-stand');
+const poseEars = document.getElementById('pose-ears');
+const poseHead = document.getElementById('pose-head');
+const poseAuto = document.getElementById('pose-auto');
 const logBox = document.getElementById('event-log');
 const sayInput = document.getElementById('say-input');
 
@@ -82,7 +85,11 @@ function syncConfigUi(cfg) {
   chkMotion.checked = cfg.motionEnabled !== false;
   modeAttach.classList.toggle('active', cfg.anchorMode !== 'desktop');
   modeDesktop.classList.toggle('active', cfg.anchorMode === 'desktop');
-  if (btnTuck) btnTuck.classList.toggle('active', !!cfg.tuckEdge);
+  const sp = cfg.sidePose || 'auto';
+  poseStand?.classList.toggle('active', !cfg.tuckEdge);
+  poseEars?.classList.toggle('active', !!cfg.tuckEdge && sp === 'ears');
+  poseHead?.classList.toggle('active', !!cfg.tuckEdge && sp === 'head');
+  poseAuto?.classList.toggle('active', !!cfg.tuckEdge && sp === 'auto');
 }
 
 function renderLog(events) {
@@ -126,11 +133,10 @@ modeAttach.onclick = () => postApi('/api/config', { anchorMode: 'attach-agy', of
 modeDesktop.onclick = () => postApi('/api/config', { anchorMode: 'desktop' });
 document.getElementById('btn-reset-pos').onclick = () =>
   postApi('/api/config', { offsetX: 0, offsetY: 0, desktopX: null, desktopY: null, tuckEdge: false });
-document.getElementById('btn-tuck').onclick = () => {
-  const next = !currentCfg.tuckEdge;
-  void postApi('/api/config', { tuckEdge: next });
-  void postApi('/api/event', { type: 'tuck', value: next });
-};
+poseStand.onclick = () => postApi('/api/config', { tuckEdge: false, offsetX: 0 });
+poseEars.onclick = () => postApi('/api/config', { tuckEdge: true, sidePose: 'ears', offsetX: 0 });
+poseHead.onclick = () => postApi('/api/config', { tuckEdge: true, sidePose: 'head', offsetX: 0 });
+poseAuto.onclick = () => postApi('/api/config', { tuckEdge: true, sidePose: 'auto', offsetX: 0 });
 
 scaleRange.oninput = () => {
   const val = Number(scaleRange.value);

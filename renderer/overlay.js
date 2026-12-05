@@ -65,6 +65,8 @@ async function boot() {
       else pet.enterSleep(true);
     } else if (cmd.type === 'tuck') {
       pet.handleAgyEvent({ type: 'tuck', value: !!cmd.value });
+    } else if (cmd.type === 'side-pose') {
+      pet.applyConfig({ tuckEdge: !!cmd.tuckEdge, sidePose: cmd.sidePose || 'auto' });
     }
   });
 }

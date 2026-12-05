@@ -53,6 +53,7 @@ export class CatgirlPet {
       motionEnabled: true,
       idleSleepSec: 90,
       tuckEdge: false,
+      sidePose: 'auto', // 'auto' (闲置只露耳朵,悬停/工作露脑袋) | 'ears' (完全不管只露耳朵) | 'head' (常驻露脑袋)
     };
 
     this.S = {
@@ -89,6 +90,9 @@ export class CatgirlPet {
       hopVx: 0,
       sideMode: false,
       sidePeek: 1,
+      sideEdgeX: 288,
+      sideCenterY: 160,
+      pawNudge: 0,
       tuck: 0,
       tuckTarget: 0,
       peek: 0,
@@ -262,10 +266,14 @@ export class CatgirlPet {
 
     // Position feet (standing) or right-edge ledge anchor (side-peek mode)
     this.st.groundY = this.mode === 'embedded' ? h - 32 : h - 14;
+    const s = this.spriteScale();
+    // Reserve ~30 texture-px on right edge for the gripping fingertips to hook cleanly over the sidebar edge!
+    this.st.sideEdgeX = w - Math.max(10, Math.round(30 * s));
+    this.st.sideCenterY = h * 0.56;
     if (this.st.sideMode) {
       this.st.piv = [356, SIDE.edge];
-      this.st.P[0] = w;
-      this.st.P[1] = h * 0.56;
+      this.st.P[0] = this.st.sideEdgeX;
+      this.st.P[1] = this.st.sideCenterY;
     } else {
       this.st.piv = [...R.feet];
       this.st.P[0] = w * (this.mode === 'embedded' ? 0.5 : 0.52);
@@ -312,13 +320,33 @@ export class CatgirlPet {
   }
 
   hitTest(x, y) {
-    if (this.st.sideMode && x > this.st.w) return false;
+    if (this.st.sideMode) {
+      const s = this.spriteScale();
+      const edgeX = this.st.sideEdgeX;
+      const cy = this.st.sideCenterY;
+      // Always hit-test the two permanently-gripping paws along the right edge!
+      const onLeftPaw =
+        x >= edgeX - 54 * s &&
+        x <= this.st.w &&
+        y >= cy + (356 - 274) * s &&
+        y <= cy + (356 - 176) * s;
+      const onRightPaw =
+        x >= edgeX - 54 * s &&
+        x <= this.st.w &&
+        y >= cy + (356 - 550) * s &&
+        y <= cy + (356 - 452) * s;
+      if (onLeftPaw || onRightPaw) return true;
+      if (x > edgeX) return false;
+      const [tx, ty] = this.toTex(x, y);
+      if (ty > SIDE.edge + 12) return false;
+      if (this.rig.opaque(tx, ty)) return true;
+      if (tx >= 295 && tx <= 445 && ty >= 52 && ty <= 184) return true;
+      return false;
+    }
     const [tx, ty] = this.toTex(x, y);
-    if (this.st.sideMode && ty > SIDE.edge + 18) return false;
     if (this.rig.opaque(tx, ty)) return true;
-    // Also include ahoge & tail bounds for easier grab/petting
     if (tx >= 295 && tx <= 445 && ty >= 52 && ty <= 184) return true;
-    if (!this.st.sideMode && tx >= 435 && tx <= 605 && ty >= 875 && ty <= 1045) return true;
+    if (tx >= 435 && tx <= 605 && ty >= 875 && ty <= 1045) return true;
     return false;
   }
 
@@ -875,15 +903,34 @@ export class CatgirlPet {
       else S.earR.v += (Math.random() < 0.5 ? 1 : -1) * 2.2;
     }
 
-    // 8. Hop, squash-stretch, rotation & witch-paintbox 90° side-edge peek motion
+    // 8. Hop, squash-stretch, rotation & witch-paintbox 2-state side-edge peek motion:
+    //    State 1 (ears): completely idle / ears-only — ONLY ears + ahoge peek out while paws stay pinned on edge!
+    //    State 2 (head): full head + shoulders peek out between the two gripping paws!
     st.tuck = lerp(st.tuck, st.tuckTarget, Math.min(1, dt * 6));
-    const wantPeek =
-      st.ptrOver ||
-      st.dragging ||
-      st.workState !== 'idle' ||
-      t < st.bubbleUntil ||
-      st.pat > 0.05;
-    st.sidePeek = lerp(st.sidePeek, st.asleep ? 0.34 : wantPeek ? 1.0 : 0.72, Math.min(1, dt * 5.2));
+    const posePref = this.config.sidePose || 'auto';
+    let targetSidePeek = 1.0;
+    if (st.sideMode) {
+      if (posePref === 'ears') {
+        targetSidePeek = 0.0;
+      } else if (posePref === 'head') {
+        targetSidePeek = 1.0;
+      } else {
+        // 'auto': idle (>6s without hover/work/bubble) or asleep -> ducks smoothly to ears-only!
+        // hover near ears/paws, click, drag, AGY work, or speech bubble -> pulls head right out!
+        const activeNeed =
+          st.ptrOver ||
+          st.dragging ||
+          st.workState !== 'idle' ||
+          t < st.bubbleUntil ||
+          st.pat > 0.05 ||
+          st.idleSec < 6.0;
+        targetSidePeek = st.asleep ? 0.0 : activeNeed ? 1.0 : 0.0;
+      }
+    }
+    const prevPeek = st.sidePeek;
+    st.sidePeek = lerp(st.sidePeek, targetSidePeek, Math.min(1, dt * 6.2));
+    // Tiny gripping-paw push impulse as she pulls her head out/in!
+    st.pawNudge = lerp(st.pawNudge, clamp((st.sidePeek - prevPeek) * -45, -3.5, 3.5), Math.min(1, dt * 14));
 
     if (st.hopY < 0 || st.hopVy !== 0) {
       st.hopVy += 980 * dt;
@@ -917,11 +964,13 @@ export class CatgirlPet {
     // Anchor screen position P
     if (st.sideMode) {
       const s = this.spriteScale();
-      // Slide into the right edge when idle/sleeping; lean all the way out to SIDE.edge when peeking!
-      const hideDist = (SIDE.edge - SIDE.hide) * s * (1 - st.sidePeek);
-      const hopPull = st.hopY * 0.35; // hopping leans slightly further left out of the border!
-      st.P[0] = lerp(st.P[0], st.w + hideDist + hopPull, Math.min(1, dt * 12));
-      st.P[1] = lerp(st.P[1], st.h * 0.56, Math.min(1, dt * 14));
+      st.sideEdgeX = st.w - Math.max(10, Math.round(30 * s));
+      st.sideCenterY = st.h * 0.56;
+      // sidePeek=0 -> SIDE.ears (276, ears + ahoge only); sidePeek=1 -> SIDE.edge (636, full head + choker!)
+      const hideDist = (SIDE.edge - SIDE.ears) * s * (1 - st.sidePeek);
+      const hopPull = st.hopY * 0.3;
+      st.P[0] = lerp(st.P[0], st.sideEdgeX + hideDist + hopPull, Math.min(1, dt * 12));
+      st.P[1] = lerp(st.P[1], st.sideCenterY, Math.min(1, dt * 14));
     } else {
       const anchorFrac = this.mode === 'embedded' ? 0.5 : 0.52;
       const baseX = st.w * anchorFrac + st.hopX;

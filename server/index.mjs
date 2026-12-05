@@ -28,6 +28,7 @@ const DEFAULT_CONFIG = {
   desktopX: null,
   desktopY: null,
   tuckEdge: false,
+  sidePose: 'auto', // 'auto' | 'ears' | 'head'
   speechEnabled: true,
   ambientEnabled: true,
   motionEnabled: true,
