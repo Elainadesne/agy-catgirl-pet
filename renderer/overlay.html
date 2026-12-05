@@ -54,6 +54,15 @@
       </svg>
       <span id="pet-badge-text"></span>
     </div>
+
+    <div id="pet-hud" class="pet-hud" title="AGY 实时输出速度 · 缓存命中率 · 今日额度消耗">
+      <span class="hud-item" id="hud-spd">⚡--/s</span>
+      <span class="hud-sep">·</span>
+      <span class="hud-item" id="hud-cache">💾--%</span>
+      <span class="hud-sep">·</span>
+      <span class="hud-item" id="hud-quota">🐟0</span>
+      <div class="hud-bar"><div class="hud-bar-fill" id="hud-bar-fill" data-level="ok"></div></div>
+    </div>
   </div>
   <script type="module" src="/renderer/overlay.js"></script>
 </body>

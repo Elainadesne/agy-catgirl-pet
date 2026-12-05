@@ -1,4 +1,5 @@
 import { CatgirlPet } from './pet-engine/pet-controller.js';
+import { formatTokens } from './pet-engine/dialogue.js';
 
 const params = new URLSearchParams(location.search);
 const sidecarToken = params.get('token') || window.__SIDECAR_TOKEN__ || '';
@@ -25,6 +26,7 @@ const pet = new CatgirlPet({
   bubbleEl: document.getElementById('pet-bubble'),
   bubbleTextEl: document.getElementById('pet-bubble-text'),
   statusBadgeEl: document.getElementById('pet-badge'),
+  hudEl: document.getElementById('pet-hud'),
   videoEl: document.getElementById('pet-video'),
   assetBase: '/assets/pet/',
   webmBase: '/assets/webm/',
@@ -35,6 +37,8 @@ const pill = document.getElementById('desktop-pill');
 const errEl = document.getElementById('desktop-err');
 const scaleRange = document.getElementById('scale-range');
 const scaleVal = document.getElementById('scale-val');
+const chkHud = document.getElementById('chk-hud');
+const chkChime = document.getElementById('chk-chime');
 const chkSpeech = document.getElementById('chk-speech');
 const chkAmbient = document.getElementById('chk-ambient');
 const chkMotion = document.getElementById('chk-motion');
@@ -47,6 +51,20 @@ const poseAuto = document.getElementById('pose-auto');
 const logBox = document.getElementById('event-log');
 const sayInput = document.getElementById('say-input');
 
+// Telemetry dashboard elements
+const mModel = document.getElementById('m-model');
+const mSpd = document.getElementById('m-spd');
+const mSpdSub = document.getElementById('m-spd-sub');
+const mCache = document.getElementById('m-cache');
+const mCacheSub = document.getElementById('m-cache-sub');
+const mCtx = document.getElementById('m-ctx');
+const mCtxSub = document.getElementById('m-ctx-sub');
+const mQuota = document.getElementById('m-quota');
+const mQuotaSub = document.getElementById('m-quota-sub');
+const mBudgetFill = document.getElementById('m-budget-fill');
+const mChart = document.getElementById('m-chart');
+const mModels = document.getElementById('m-models');
+
 let currentCfg = {};
 
 function renderStatus(state) {
@@ -54,6 +72,9 @@ function renderStatus(state) {
   const st = state.desktopStatus || 'stopped';
   if (st === 'running') {
     pill.textContent = '悬浮窗运行中';
+    pill.classList.remove('off');
+  } else if (st === 'restarting') {
+    pill.textContent = '悬浮窗重连中…';
     pill.classList.remove('off');
   } else if (st === 'missing-electron') {
     pill.textContent = '缺少 Electron';
@@ -71,7 +92,89 @@ function renderStatus(state) {
   }
 
   if (state.config) syncConfigUi(state.config);
+  if (state.metrics) renderMetrics(state.metrics, false);
   if (Array.isArray(state.events)) renderLog(state.events);
+}
+
+function renderMetrics(m, live = false) {
+  if (!m) return;
+  const today = m.today || {};
+  const turn = m.turn || m.latestTurn || null;
+
+  if (mModel) {
+    mModel.textContent = turn?.modelShort || m.activeModelShort || '等待会话数据';
+  }
+
+  const spd = turn?.tokPerSec || today.avgTokPerSec || 0;
+  if (mSpd) mSpd.textContent = spd > 0 ? `${spd.toFixed(1)} tok/s` : '-- tok/s';
+  if (mSpdSub) {
+    mSpdSub.textContent =
+      today.avgTokPerSec > 0 ? `今日均速 ${today.avgTokPerSec.toFixed(1)} tok/s` : '等待首轮回复测速';
+  }
+
+  const hasPrompt = turn && turn.inputTokens + turn.cacheReadTokens > 0;
+  const hit = hasPrompt ? turn.cacheHitRate : today.avgCacheHitRate || 0;
+  if (mCache) mCache.textContent = hasPrompt || today.turns > 0 ? `${hit.toFixed(1)}%` : '--%';
+  if (mCacheSub) mCacheSub.textContent = `今日累计省 ${formatTokens(today.savedCacheTokens || 0)}`;
+
+  const ctxPct = turn?.contextPct || 0;
+  if (mCtx) mCtx.textContent = turn ? `${ctxPct.toFixed(1)}%` : '--%';
+  if (mCtxSub) {
+    mCtxSub.textContent = turn
+      ? `${formatTokens(turn.totalContext)} / ${formatTokens(turn.contextWindow || 1_000_000)}`
+      : '0 / 1.00M';
+  }
+
+  const used = today.billableUnits || 0;
+  const budget = today.budgetUnits || 5_000_000;
+  const budgetPct = Number(today.budgetPct) || 0;
+  if (mQuota) mQuota.textContent = `${formatTokens(used)} / ${formatTokens(budget)}`;
+  if (mQuotaSub) mQuotaSub.textContent = `${today.turns || 0} 轮 · 占预算 ${budgetPct.toFixed(1)}%`;
+
+  if (mBudgetFill) {
+    mBudgetFill.style.width = `${Math.min(100, Math.max(0, budgetPct))}%`;
+    mBudgetFill.dataset.level = budgetPct >= 85 ? 'danger' : budgetPct >= 60 ? 'warn' : 'ok';
+  }
+
+  for (const btn of document.querySelectorAll('[data-budget]')) {
+    btn.classList.toggle('active', Number(btn.dataset.budget) === budget);
+  }
+
+  // Mini 12-turn sparkline
+  if (mChart) {
+    const list = Array.isArray(m.recentTurns) ? m.recentTurns.slice(-12) : [];
+    const pad = Math.max(0, 12 - list.length);
+    const maxSpd = Math.max(60, ...list.map((x) => x.tokPerSec || 0));
+    const cols = [];
+    for (let i = 0; i < pad; i++) {
+      cols.push(`<div class="bar-col"><div class="bar-seg empty" style="height:4px"></div></div>`);
+    }
+    for (const item of list) {
+      const h = item.tokPerSec > 0 ? Math.max(18, Math.round((item.tokPerSec / maxSpd) * 100)) : 22;
+      const tip = `${item.modelShort || ''} | ${item.tokPerSec || '--'} tok/s | 缓存 ${Math.round(item.cacheHitRate || 0)}% | 吃额度 ${formatTokens(item.billableUnits)}`;
+      cols.push(
+        `<div class="bar-col" title="${escapeHtml(tip)}"><div class="bar-seg${item.cacheMissed ? ' miss' : ''}" style="height:${h}%"></div></div>`,
+      );
+    }
+    mChart.innerHTML = cols.join('');
+  }
+
+  // Per-model breakdown chips
+  if (mModels) {
+    const entries = Object.entries(today.byModel || {});
+    mModels.innerHTML = entries
+      .sort((a, b) => b[1].billableUnits - a[1].billableUnits)
+      .slice(0, 4)
+      .map(
+        ([name, st]) =>
+          `<span class="model-chip">${escapeHtml(name)} · ${st.turns}轮 · ${formatTokens(st.billableUnits)}</span>`,
+      )
+      .join('');
+  }
+
+  if (!live) {
+    pet.handleTelemetry({ live: false, turn: null, ...m });
+  }
 }
 
 function syncConfigUi(cfg) {
@@ -80,6 +183,8 @@ function syncConfigUi(cfg) {
   const s = Number(cfg.scale) || 1.0;
   scaleRange.value = String(s);
   scaleVal.textContent = `${Math.round(s * 100)}%`;
+  if (chkHud) chkHud.checked = cfg.hudEnabled !== false;
+  if (chkChime) chkChime.checked = cfg.longTaskChime !== false;
   chkSpeech.checked = cfg.speechEnabled !== false;
   chkAmbient.checked = cfg.ambientEnabled !== false;
   chkMotion.checked = cfg.motionEnabled !== false;
@@ -90,6 +195,9 @@ function syncConfigUi(cfg) {
   poseEars?.classList.toggle('active', !!cfg.tuckEdge && sp === 'ears');
   poseHead?.classList.toggle('active', !!cfg.tuckEdge && sp === 'head');
   poseAuto?.classList.toggle('active', !!cfg.tuckEdge && sp === 'auto');
+  for (const btn of document.querySelectorAll('[data-budget]')) {
+    btn.classList.toggle('active', Number(btn.dataset.budget) === (Number(cfg.budgetUnits) || 5_000_000));
+  }
 }
 
 function renderLog(events) {
@@ -144,9 +252,23 @@ scaleRange.oninput = () => {
   pet.applyConfig({ scale: val });
 };
 scaleRange.onchange = () => postApi('/api/config', { scale: Number(scaleRange.value) });
+if (chkHud) chkHud.onchange = () => postApi('/api/config', { hudEnabled: chkHud.checked });
+if (chkChime) chkChime.onchange = () => postApi('/api/config', { longTaskChime: chkChime.checked });
 chkSpeech.onchange = () => postApi('/api/config', { speechEnabled: chkSpeech.checked });
 chkAmbient.onchange = () => postApi('/api/config', { ambientEnabled: chkAmbient.checked });
 chkMotion.onchange = () => postApi('/api/config', { motionEnabled: chkMotion.checked });
+
+for (const btn of document.querySelectorAll('[data-budget]')) {
+  btn.onclick = () => postApi('/api/config', { budgetUnits: Number(btn.dataset.budget) });
+}
+document.getElementById('btn-reset-metrics').onclick = async () => {
+  await postApi('/api/metrics/reset', {});
+  await refreshState();
+};
+
+for (const btn of document.querySelectorAll('[data-feed]')) {
+  btn.onclick = () => postApi('/api/metrics/feed', { kind: btn.dataset.feed });
+}
 
 for (const btn of document.querySelectorAll('[data-ev]')) {
   btn.onclick = () => {
@@ -187,13 +309,16 @@ async function boot() {
     try {
       const payload = JSON.parse(msg.data);
       if (payload.kind === 'config') syncConfigUi(payload.data);
-      else if (payload.kind === 'event') {
+      else if (payload.kind === 'telemetry') {
+        pet.handleTelemetry(payload.data);
+        renderMetrics(payload.data, true);
+      } else if (payload.kind === 'event') {
         pet.handleAgyEvent(payload.data);
         void refreshState();
       }
     } catch {}
   };
-  setInterval(refreshState, 4000);
+  setInterval(refreshState, 4500);
 }
 
 boot().catch((err) => console.error('[agy-catgirl-pet] panel boot failed:', err));

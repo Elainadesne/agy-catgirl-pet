@@ -22,6 +22,7 @@ export const R = {
   earR: [494, 228],
   hairpin: [506, 314],
   faceCenter: [354, 456],
+  mouth: [354, 496],
   waist: [356, 742],
   feet: [356, 1094],
   shL: [262, 628],
@@ -44,6 +45,12 @@ export const CAT_FILES = {
 
 export const OPTIONAL_FILES = {
   sideArms: 'cat_side_arms.webp',
+  eat: 'cat_face_eat.webp',
+  full: 'cat_face_full.webp',
+};
+
+export const OPTIONAL_PROPS = {
+  fish: 'prop_fish_token.webp',
 };
 
 export const sm = (a, b, x) => {
@@ -386,15 +393,15 @@ export class CatRig {
     // 4. Main body
     gfx.draw(body, T.base, alpha);
 
-    // 5. Expression overlays sharing body vertices
+    // 5. Expression overlays sharing body vertices (optional eat/full auto-activate once installed)
     const e = st.expr;
-    for (const k of ['smug', 'focus', 'happy', 'shock']) {
-      if (e[k] > 0.01) gfx.draw(this.face, T[k], e[k] * alpha);
+    for (const k of ['smug', 'focus', 'happy', 'shock', 'eat', 'full']) {
+      if (e[k] > 0.01 && T[k]) gfx.draw(this.face, T[k], e[k] * alpha);
     }
-    if (e.blink > 0.01 && e.happy < 0.45) {
+    if (e.blink > 0.01 && e.happy < 0.45 && e.full < 0.45) {
       gfx.draw(this.face, T.blink, e.blink * alpha);
     }
-    if (e.talk > 0.01 && e.blink < 0.5) {
+    if (e.talk > 0.01 && e.blink < 0.5 && e.eat < 0.45 && e.full < 0.45) {
       gfx.draw(this.face, T.talk, e.talk * alpha);
     }
 

@@ -66,7 +66,7 @@
     }
     .stage-card {
       position: relative;
-      height: 310px;
+      height: 326px;
       border-radius: 16px;
       background:
         radial-gradient(circle at 50% 82%, rgba(126, 108, 255, 0.22), transparent 62%),
@@ -76,10 +76,10 @@
     }
     .stage-hint {
       position: absolute;
-      left: 12px;
-      bottom: 10px;
-      font-size: 11px;
-      color: rgba(196, 210, 255, 0.62);
+      left: 10px;
+      top: 8px;
+      font-size: 10.5px;
+      color: rgba(196, 210, 255, 0.48);
       pointer-events: none;
       z-index: 12;
     }
@@ -92,12 +92,132 @@
       flex-direction: column;
       gap: 10px;
     }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
     .card-title {
       font-size: 12px;
       font-weight: 700;
       color: #a9beff;
       letter-spacing: 0.04em;
       text-transform: uppercase;
+    }
+    .model-tag {
+      font-size: 10.5px;
+      font-family: Consolas, monospace;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(138, 174, 255, 0.14);
+      border: 1px solid rgba(138, 174, 255, 0.28);
+      color: #b9d2ff;
+    }
+    .stat-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+    }
+    .stat-box {
+      padding: 9px 10px;
+      border-radius: 11px;
+      background: rgba(12, 15, 30, 0.66);
+      border: 1px solid rgba(132, 168, 255, 0.18);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .stat-label {
+      font-size: 11px;
+      color: #8f9fc9;
+    }
+    .stat-val {
+      font-size: 17px;
+      font-weight: 700;
+      font-family: Consolas, "Segoe UI", monospace;
+      color: #f0f5ff;
+    }
+    .stat-val.spd { color: #8be5ff; }
+    .stat-val.cache { color: #cca8ff; }
+    .stat-val.ctx { color: #8af2d6; }
+    .stat-val.quota { color: #ffd986; }
+    .stat-sub {
+      font-size: 10.5px;
+      color: #7c8cb8;
+    }
+    .budget-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 8px 10px;
+      border-radius: 11px;
+      background: rgba(12, 15, 30, 0.56);
+      border: 1px solid rgba(132, 168, 255, 0.16);
+    }
+    .budget-bar {
+      height: 7px;
+      border-radius: 999px;
+      background: rgba(136, 168, 255, 0.16);
+      overflow: hidden;
+    }
+    .budget-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #68d4ff, #a98bff);
+      transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1), background 0.3s ease;
+    }
+    .budget-fill[data-level="warn"] {
+      background: linear-gradient(90deg, #ffd166, #ff9a5c);
+    }
+    .budget-fill[data-level="danger"] {
+      background: linear-gradient(90deg, #ff7096, #ff477e);
+    }
+    .mini-chart {
+      display: grid;
+      grid-template-columns: repeat(12, 1fr);
+      align-items: end;
+      gap: 4px;
+      height: 44px;
+      padding: 6px 8px 4px;
+      border-radius: 10px;
+      background: rgba(10, 13, 26, 0.62);
+      border: 1px solid rgba(132, 168, 255, 0.14);
+    }
+    .bar-col {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      gap: 2px;
+      align-items: center;
+    }
+    .bar-seg {
+      width: 100%;
+      border-radius: 3px 3px 1px 1px;
+      min-height: 3px;
+      background: linear-gradient(180deg, #7be2ff, #8a7bff);
+      transition: height 0.25s ease;
+    }
+    .bar-seg.miss {
+      background: linear-gradient(180deg, #ff759f, #ff477e);
+    }
+    .bar-seg.empty {
+      background: rgba(132, 168, 255, 0.12);
+    }
+    .model-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .model-chip {
+      font-size: 10.5px;
+      font-family: Consolas, monospace;
+      padding: 2px 7px;
+      border-radius: 7px;
+      background: rgba(132, 168, 255, 0.1);
+      color: #b7c8f2;
     }
     .row {
       display: flex;
@@ -126,6 +246,11 @@
       font-size: 12px;
       cursor: pointer;
       transition: background 0.14s ease, border-color 0.14s ease, transform 0.08s ease;
+    }
+    button.ui-btn.xs {
+      padding: 4px 8px;
+      font-size: 11px;
+      border-radius: 7px;
     }
     button.ui-btn:hover {
       background: rgba(118, 152, 255, 0.26);
@@ -203,7 +328,7 @@
           <span>AGY 吐槽猫娘桌宠</span>
           <span id="desktop-pill" class="pill off">桌面窗检测中</span>
         </div>
-        <div class="header-sub">WebGL2 软变形活立绘 · 默认贴附 AGY 右下角红框</div>
+        <div class="header-sub">实时吃额度 · 输出速度与缓存监控 · 默认贴附 AGY 右下角</div>
       </div>
     </div>
 
@@ -255,8 +380,75 @@
           </svg>
           <span id="pet-badge-text"></span>
         </div>
+
+        <div id="pet-hud" class="pet-hud" title="AGY 实时输出速度 · 缓存命中率 · 今日额度消耗">
+          <span class="hud-item" id="hud-spd">⚡--/s</span>
+          <span class="hud-sep">·</span>
+          <span class="hud-item" id="hud-cache">💾--%</span>
+          <span class="hud-sep">·</span>
+          <span class="hud-item" id="hud-quota">🐟0</span>
+          <div class="hud-bar"><div class="hud-bar-fill" id="hud-bar-fill" data-level="ok"></div></div>
+        </div>
       </div>
-      <div class="stage-hint">左键戳她 / 在头顶来回蹭摸头 / 双击蹦跶</div>
+      <div class="stage-hint">左键戳 / 摸头 / 双击蹦跶</div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title">额度账单与实时遥测</div>
+        <span id="m-model" class="model-tag">等待会话数据</span>
+      </div>
+
+      <div class="stat-grid">
+        <div class="stat-box">
+          <div class="stat-label">有效输出速度</div>
+          <div id="m-spd" class="stat-val spd">-- tok/s</div>
+          <div id="m-spd-sub" class="stat-sub">今日均速 --</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">缓存命中率</div>
+          <div id="m-cache" class="stat-val cache">--%</div>
+          <div id="m-cache-sub" class="stat-sub">今日累计省 0</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">当前上下文水位</div>
+          <div id="m-ctx" class="stat-val ctx">--%</div>
+          <div id="m-ctx-sub" class="stat-sub">0 / 1.00M</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">今日猫娘吃额度</div>
+          <div id="m-quota" class="stat-val quota">0</div>
+          <div id="m-quota-sub" class="stat-sub">0 轮 · 占预算 0%</div>
+        </div>
+      </div>
+
+      <div class="budget-wrap">
+        <div class="row" style="font-size:11.5px;">
+          <span>自定预算红线（猫粮槽）</span>
+          <div class="btn-row">
+            <button class="ui-btn xs" data-budget="1000000">1M</button>
+            <button class="ui-btn xs" data-budget="5000000">5M</button>
+            <button class="ui-btn xs" data-budget="10000000">10M</button>
+            <button class="ui-btn xs" data-budget="20000000">20M</button>
+            <button id="btn-reset-metrics" class="ui-btn xs">清零</button>
+          </div>
+        </div>
+        <div class="budget-bar">
+          <div id="m-budget-fill" class="budget-fill" data-level="ok"></div>
+        </div>
+      </div>
+
+      <div id="m-chart" class="mini-chart" title="最近 12 轮输出速度与缓存命中（粉红表示缓存全掉）"></div>
+      <div id="m-models" class="model-chips"></div>
+
+      <div class="btn-grid">
+        <button class="ui-btn" data-feed="snack">🐟 喂小鱼干</button>
+        <button class="ui-btn" data-feed="feast">🍱 豪华大餐</button>
+        <button class="ui-btn" data-feed="turbo">⚡ 涡轮测速</button>
+        <button class="ui-btn" data-feed="cache_miss">💥 掉缓存警报</button>
+        <button class="ui-btn" data-feed="compact">🍃 压缩清风</button>
+        <button class="ui-btn" data-feed="stall">⏰ 卡顿提醒</button>
+      </div>
     </div>
 
     <div class="card">
@@ -295,6 +487,14 @@
         <input id="scale-range" type="range" min="0.65" max="1.5" step="0.05" value="1.0" />
       </div>
       <label class="row">
+        <span>常驻迷你数据胶囊（速度 · 缓存 · 额度）</span>
+        <input id="chk-hud" type="checkbox" checked />
+      </label>
+      <label class="row">
+        <span>长任务（&gt;20s）完工轻提示音</span>
+        <input id="chk-chime" type="checkbox" checked />
+      </label>
+      <label class="row">
         <span>开启吐槽台词气泡</span>
         <input id="chk-speech" type="checkbox" checked />
       </label>
@@ -328,7 +528,7 @@
     </div>
 
     <div class="card">
-      <div class="card-title">AGY Hooks 实时事件流</div>
+      <div class="card-title">AGY Hooks 与遥测事件流</div>
       <div id="event-log" class="log-list">
         <div class="log-item"><span>等待 AGY 会话事件…</span><span class="t">--:--:--</span></div>
       </div>

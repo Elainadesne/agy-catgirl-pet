@@ -23,6 +23,11 @@ process.stdin.on('end', () => {
     error: payload.error || '',
     terminationReason: payload.terminationReason || '',
     conversationId: payload.conversationId || '',
+    transcriptPath: payload.transcriptPath || '',
+    modelName: payload.modelName || '',
+    invocationNum: typeof payload.invocationNum === 'number' ? payload.invocationNum : null,
+    stepIdx: typeof payload.stepIdx === 'number' ? payload.stepIdx : null,
+    ts: Date.now(),
   });
 
   let finished = false;

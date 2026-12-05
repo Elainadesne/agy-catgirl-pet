@@ -20,10 +20,10 @@ const { AgyWindowTracker } = require('./window-tracker.cjs');
 
 const SERVER_URL = process.env.PET_SERVER_URL || 'http://127.0.0.1:17342';
 const ASSET_DIR = path.resolve(__dirname, '..', 'assets', 'pet');
-const BASE_W = 264;
-const BASE_H = 344;
-const SIDE_W = 344;
-const SIDE_H = 268;
+const BASE_W = 274;
+const BASE_H = 368;
+const SIDE_W = 352;
+const SIDE_H = 286;
 const RIGHT_GAP = 18; // Keeps AGY's right scrollbar 100% uncovered in standing mode
 const BOTTOM_GAP = 10;
 
@@ -59,6 +59,7 @@ let cfg = {
   speechEnabled: true,
   ambientEnabled: true,
   motionEnabled: true,
+  hudEnabled: true,
   idleSleepSec: 90,
 };
 
@@ -232,6 +233,16 @@ function buildContextMenu() {
       click: () => win?.webContents.send('pet:command', { type: 'poke' }),
     },
     {
+      label: '投喂额度小鱼干',
+      click: () => void postJson('/api/metrics/feed', { kind: 'snack' }),
+    },
+    {
+      label: '常驻迷你数据胶囊',
+      type: 'checkbox',
+      checked: cfg.hudEnabled !== false,
+      click: () => saveConfigPatch({ hudEnabled: cfg.hudEnabled === false }),
+    },
+    {
       label: '打盹 / 叫醒',
       click: () => win?.webContents.send('pet:command', { type: 'toggle-sleep' }),
     },
@@ -372,6 +383,7 @@ async function createPetWindow() {
       latest.anchorMode !== cfg.anchorMode ||
       latest.tuckEdge !== cfg.tuckEdge ||
       latest.sidePose !== cfg.sidePose ||
+      latest.hudEnabled !== cfg.hudEnabled ||
       latest.offsetX !== cfg.offsetX ||
       latest.offsetY !== cfg.offsetY;
     Object.assign(cfg, latest);

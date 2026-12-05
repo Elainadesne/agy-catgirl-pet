@@ -10,6 +10,7 @@ const pet = new CatgirlPet({
   bubbleEl: document.getElementById('pet-bubble'),
   bubbleTextEl: document.getElementById('pet-bubble-text'),
   statusBadgeEl: document.getElementById('pet-badge'),
+  hudEl: document.getElementById('pet-hud'),
   videoEl: document.getElementById('pet-video'),
   assetBase: `${serverUrl}/assets/pet/`,
   webmBase: `${serverUrl}/assets/webm/`,
@@ -23,14 +24,19 @@ const pet = new CatgirlPet({
 async function boot() {
   await pet.init();
 
-  // Load initial config & optional Phase-2 webm video catalog
+  // Load initial config, telemetry snapshot & optional Phase-2 webm video catalog
   try {
-    const [cfgRes, webmRes] = await Promise.all([
+    const [cfgRes, webmRes, metricsRes] = await Promise.all([
       fetch(`${serverUrl}/api/config`),
       fetch(`${serverUrl}/api/webm-list`),
+      fetch(`${serverUrl}/api/metrics`),
     ]);
     if (cfgRes.ok) pet.applyConfig(await cfgRes.json());
     if (webmRes.ok) pet.setWebmCatalog(await webmRes.json());
+    if (metricsRes.ok) {
+      const m = await metricsRes.json();
+      pet.handleTelemetry({ live: false, turn: null, ...m });
+    }
   } catch {}
 
   // Greet smoothly on boot
@@ -44,6 +50,8 @@ async function boot() {
         const payload = JSON.parse(msg.data);
         if (payload.kind === 'config') {
           pet.applyConfig(payload.data);
+        } else if (payload.kind === 'telemetry') {
+          pet.handleTelemetry(payload.data);
         } else if (payload.kind === 'event') {
           pet.handleAgyEvent(payload.data);
         }

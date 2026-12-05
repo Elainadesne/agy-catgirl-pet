@@ -4,6 +4,7 @@ import { dirname, extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
+import { TelemetryTracker } from './telemetry.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = resolve(__dirname, '..');
@@ -32,6 +33,9 @@ const DEFAULT_CONFIG = {
   speechEnabled: true,
   ambientEnabled: true,
   motionEnabled: true,
+  hudEnabled: true, // Always-on mini telemetry pill
+  budgetUnits: 5_000_000, // Customizable daily weighted quota target (default 5M for heavy AGY sessions)
+  longTaskChime: true, // Soft chime when a >20s AGY task completes
   idleSleepSec: 90,
   autoLaunchDesktop: true,
 };
@@ -61,10 +65,11 @@ const eventLog = [];
 let desktopProc = null;
 let desktopStatus = 'stopped'; // 'stopped' | 'running' | 'missing-electron' | 'error'
 let desktopLastError = '';
+let desktopRetryCount = 0;
 
 function pushEventLog(entry) {
   eventLog.unshift({ ts: Date.now(), ...entry });
-  if (eventLog.length > 30) eventLog.length = 30;
+  if (eventLog.length > 36) eventLog.length = 36;
 }
 
 function broadcast(payload) {
@@ -78,6 +83,29 @@ function broadcast(payload) {
   }
 }
 
+const telemetry = new TelemetryTracker({
+  dataDir: DATA_DIR,
+  getConfig: () => config,
+  onTelemetry: (data) => {
+    if (data.live && data.turn) {
+      const t = data.turn;
+      const summary = t.compacted
+        ? '上下文已 /compact 压缩'
+        : `⚡${t.tokPerSec || '--'}/s · 缓存${t.cacheHitRate}% · 吃额度${Math.round(t.billableUnits / 100) / 10}k`;
+      pushEventLog({
+        type: t.compacted ? 'Compact' : t.cacheMissed ? 'CacheMiss' : 'Telemetry',
+        toolName: t.modelShort || '',
+        text: summary,
+      });
+    }
+    broadcast({ kind: 'telemetry', data });
+  },
+  onStall: (ev) => {
+    pushEventLog({ type: 'Stall', text: `已等待 ${ev.elapsedSec}s` });
+    broadcast({ kind: 'event', data: ev });
+  },
+});
+
 function findElectronBinary() {
   const candidates = [
     join(ROOT_DIR, 'node_modules', 'electron', 'dist', process.platform === 'win32' ? 'electron.exe' : 'electron'),
@@ -89,7 +117,7 @@ function findElectronBinary() {
   return null;
 }
 
-function startDesktopOverlay() {
+function startDesktopOverlay(isRetry = false) {
   if (desktopProc && !desktopProc.killed) return { ok: true, status: 'running' };
   const bin = findElectronBinary();
   if (!bin) {
@@ -98,28 +126,48 @@ function startDesktopOverlay() {
     return { ok: false, status: desktopStatus, error: desktopLastError };
   }
 
+  if (!isRetry) desktopRetryCount = 0;
+
   // Critical: strip ELECTRON_RUN_AS_NODE inherited from Antigravity host processes!
   const env = { ...process.env, PET_SERVER_URL: `http://127.0.0.1:${HUB_PORT}` };
   delete env.ELECTRON_RUN_AS_NODE;
 
+  const launchedAt = Date.now();
   try {
     const useShell = bin.endsWith('.cmd');
-    desktopProc = spawn(bin, [DESKTOP_MAIN], {
+    const proc = spawn(bin, [DESKTOP_MAIN], {
       cwd: ROOT_DIR,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: false,
       shell: useShell,
     });
+    desktopProc = proc;
     desktopStatus = 'running';
     desktopLastError = '';
 
-    desktopProc.stderr?.on('data', (chunk) => {
+    let stderrBuf = '';
+    proc.stderr?.on('data', (chunk) => {
       const msg = String(chunk).trim();
-      if (msg) desktopLastError = msg.slice(0, 300);
+      if (msg) {
+        stderrBuf = (stderrBuf + '\n' + msg).slice(-400);
+        desktopLastError = msg.slice(0, 300);
+      }
     });
-    desktopProc.on('exit', (code) => {
-      desktopProc = null;
+    proc.on('exit', (code) => {
+      if (desktopProc === proc) desktopProc = null;
+      const rapidLockRace =
+        Date.now() - launchedAt < 2500 &&
+        /Lock file can not be created|Error code: 32|singleton/i.test(stderrBuf);
+      if (rapidLockRace && desktopRetryCount < 1) {
+        desktopRetryCount += 1;
+        desktopStatus = 'restarting';
+        desktopLastError = '等待旧窗口释放锁，正在自动重连…';
+        setTimeout(() => {
+          if (!desktopProc) startDesktopOverlay(true);
+        }, 900);
+        return;
+      }
       desktopStatus = code && code !== 0 ? 'error' : 'stopped';
     });
     return { ok: true, status: 'running' };
@@ -140,7 +188,8 @@ function stopDesktopOverlay() {
     const finish = () => {
       if (done) return;
       done = true;
-      setTimeout(() => resolveStop({ ok: true, status: 'stopped' }), 250);
+      // 700ms gives Windows Chromium ProcessSingleton lock ample time to release cleanly
+      setTimeout(() => resolveStop({ ok: true, status: 'stopped' }), 700);
     };
     proc.once('exit', finish);
     try {
@@ -148,7 +197,7 @@ function stopDesktopOverlay() {
     } catch {
       finish();
     }
-    setTimeout(finish, 1200);
+    setTimeout(finish, 1800);
   });
 }
 
@@ -238,7 +287,6 @@ function createRequestHandler({ requireSidecarToken = false } = {}) {
     const url = new URL(req.url || '/', `http://127.0.0.1:${HUB_PORT}`);
     const pathname = url.pathname;
 
-    // CORS preflight for local tools
     if (req.method === 'OPTIONS') {
       res.writeHead(204, {
         'Access-Control-Allow-Origin': '*',
@@ -249,7 +297,6 @@ function createRequestHandler({ requireSidecarToken = false } = {}) {
       return;
     }
 
-    // Optional Sidecar UI token check on write endpoints when served on ANTIGRAVITY_SIDECAR_WEB_PORT
     if (requireSidecarToken && SIDECAR_TOKEN && req.method !== 'GET' && pathname !== '/preload.js') {
       const provided = req.headers['x-sidecar-token'] || url.searchParams.get('token');
       if (provided !== SIDECAR_TOKEN) {
@@ -280,6 +327,10 @@ function createRequestHandler({ requireSidecarToken = false } = {}) {
         sendJson(res, config);
         return;
       }
+      if (pathname === '/api/metrics') {
+        sendJson(res, { ok: true, ...telemetry.getSnapshot() });
+        return;
+      }
       if (pathname === '/api/state') {
         sendJson(res, {
           ok: true,
@@ -288,6 +339,7 @@ function createRequestHandler({ requireSidecarToken = false } = {}) {
           desktopLastError,
           webmCatalog: scanWebmCatalog(),
           events: eventLog,
+          metrics: telemetry.getSnapshot(),
         });
         return;
       }
@@ -303,6 +355,9 @@ function createRequestHandler({ requireSidecarToken = false } = {}) {
           'Access-Control-Allow-Origin': '*',
         });
         res.write(`data: ${JSON.stringify({ kind: 'config', data: config })}\n\n`);
+        res.write(
+          `data: ${JSON.stringify({ kind: 'telemetry', data: { live: false, turn: null, ...telemetry.getSnapshot() } })}\n\n`,
+        );
         sseClients.add(res);
         const keepAlive = setInterval(() => {
           try {
@@ -344,12 +399,38 @@ function createRequestHandler({ requireSidecarToken = false } = {}) {
         config = { ...config, ...patch };
         saveConfig(config);
         broadcast({ kind: 'config', data: config });
+        if (typeof patch.budgetUnits === 'number') {
+          broadcast({ kind: 'telemetry', data: { live: false, turn: null, ...telemetry.getSnapshot() } });
+        }
         sendJson(res, { ok: true, config });
+        return;
+      }
+
+      if (pathname === '/api/metrics/reset') {
+        const snap = telemetry.resetToday();
+        pushEventLog({ type: 'Reset', text: '今日额度账单已清零' });
+        sendJson(res, { ok: true, metrics: snap });
+        return;
+      }
+
+      if (pathname === '/api/metrics/feed') {
+        const body = await readJsonBody(req);
+        const kind = body.kind || 'snack';
+        if (kind === 'stall') {
+          const stallEv = { type: 'stall', elapsedSec: Number(body.elapsedSec) || 28 };
+          pushEventLog({ type: 'Stall', text: `模拟卡顿 ${stallEv.elapsedSec}s` });
+          broadcast({ kind: 'event', data: stallEv });
+          sendJson(res, { ok: true });
+          return;
+        }
+        const turn = telemetry.simulateDemo({ kind });
+        sendJson(res, { ok: true, turn });
         return;
       }
 
       if (pathname === '/api/event') {
         const ev = await readJsonBody(req);
+        const meta = telemetry.onHookEvent(ev);
         const normalized = {
           type: ev.type || ev.hookEventName || 'say',
           toolName: ev.toolName || ev.toolCall?.name || '',
@@ -361,6 +442,8 @@ function createRequestHandler({ requireSidecarToken = false } = {}) {
           value: ev.value,
           forceSay: !!ev.forceSay,
           silent: !!ev.silent,
+          longTaskSec: meta.longTaskSec || 0,
+          elapsedSec: ev.elapsedSec || 0,
         };
         pushEventLog({
           type: normalized.type,
@@ -437,7 +520,6 @@ function startListen(port, opts) {
 async function main() {
   await startListen(HUB_PORT, { requireSidecarToken: false });
 
-  // When launched as an AGY Sidecar, also serve the Aux Pane Web UI on ANTIGRAVITY_SIDECAR_WEB_PORT
   if (SIDECAR_PORT && SIDECAR_PORT !== HUB_PORT) {
     await startListen(SIDECAR_PORT, { requireSidecarToken: true });
   }
@@ -450,6 +532,7 @@ async function main() {
 }
 
 function shutdown() {
+  telemetry.dispose();
   stopDesktopOverlay();
   for (const s of servers) {
     try {
@@ -461,6 +544,9 @@ function shutdown() {
 
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
-process.on('exit', () => stopDesktopOverlay());
+process.on('exit', () => {
+  telemetry.dispose();
+  stopDesktopOverlay();
+});
 
 void main();

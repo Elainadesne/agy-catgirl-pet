@@ -20,7 +20,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 TW, TH = 720, 1160
 FACE = (152, 312, 396, 244)
 HEAD_CROP = (120, 150, 600, 600)
-VALID_NAMES = ("blink", "smug", "happy", "focus", "shock", "talk")
+VALID_NAMES = ("blink", "smug", "happy", "focus", "shock", "talk", "eat", "full")
 
 
 def align_shift(ref_gray, mov_gray, max_shift=12):
@@ -94,8 +94,8 @@ def build_clean_patch(redrawn_face_rgba, base_face_rgba, is_talk=False):
         mx = np.minimum(xx / margin, (fw - 1 - xx) / margin)
         my = np.minimum(yy / margin, (fh - 1 - yy) / margin)
         alpha = np.clip(np.minimum(mx, my), 0.0, 1.0)
-        # Keep jawline bottom intact
-        jaw_fade = np.clip((158.0 - yy) / 10.0, 0.0, 1.0)
+        # Keep jawline bottom intact (relative to expanded 396x244 FACE height)
+        jaw_fade = np.clip((fh - 16.0 - yy) / 12.0, 0.0, 1.0)
         alpha = alpha * jaw_fade
 
     out = arr.copy()

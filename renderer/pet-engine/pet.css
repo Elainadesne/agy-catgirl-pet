@@ -269,7 +269,7 @@ html, body {
 .pet-badge {
   position: absolute;
   right: 10px;
-  bottom: 8px;
+  bottom: 34px;
   padding: 3px 9px 3px 7px;
   border-radius: 999px;
   background: rgba(20, 24, 46, 0.88);
@@ -371,4 +371,129 @@ html, body {
   20% { transform: translateX(-4px) rotate(-1.2deg); }
   45% { transform: translateX(4px) rotate(1.2deg); }
   70% { transform: translateX(-2px) rotate(-0.6deg); }
+}
+
+/* =====================================================================
+   Always-On Mini Telemetry Pill (.pet-hud)
+   ===================================================================== */
+.pet-hud {
+  position: absolute;
+  left: 50%;
+  bottom: 5px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px 6px;
+  border-radius: 999px;
+  background: linear-gradient(155deg, rgba(19, 22, 44, 0.9), rgba(12, 14, 28, 0.92));
+  border: 1px solid rgba(134, 180, 255, 0.42);
+  box-shadow:
+    0 5px 16px rgba(4, 6, 18, 0.52),
+    0 0 12px rgba(108, 166, 255, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(10px);
+  color: #dce8ff;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-family: Consolas, "Segoe UI", "PingFang SC", monospace;
+  white-space: nowrap;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 16;
+  transition: opacity 0.2s ease, border-color 0.22s ease, box-shadow 0.22s ease;
+}
+
+.pet-hud.hidden {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.pet-hud.side-mode {
+  left: 10px;
+  bottom: 6px;
+  transform: none;
+}
+
+.pet-hud .hud-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  letter-spacing: 0.01em;
+}
+
+.pet-hud #hud-spd {
+  color: #8ee5ff;
+}
+
+.pet-hud #hud-cache {
+  color: #c5a8ff;
+}
+
+.pet-hud #hud-quota {
+  color: #ffd98a;
+}
+
+.pet-hud .hud-sep {
+  opacity: 0.4;
+}
+
+.pet-hud .hud-bar {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 2px;
+  height: 2.5px;
+  border-radius: 2px;
+  background: rgba(140, 168, 255, 0.18);
+  overflow: hidden;
+}
+
+.pet-hud .hud-bar-fill {
+  width: 0%;
+  height: 100%;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #68d4ff, #a98bff);
+  transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1), background 0.3s ease;
+}
+
+.pet-hud .hud-bar-fill[data-level="warn"] {
+  background: linear-gradient(90deg, #ffd166, #ff9a5c);
+}
+
+.pet-hud .hud-bar-fill[data-level="danger"] {
+  background: linear-gradient(90deg, #ff7096, #ff477e);
+}
+
+.pet-hud.flash-eat {
+  animation: hudFlashEat 0.7s ease;
+}
+.pet-hud.flash-feast {
+  animation: hudFlashFeast 0.9s ease;
+}
+.pet-hud.flash-turbo {
+  animation: hudFlashTurbo 0.85s ease;
+}
+.pet-hud.flash-miss {
+  animation: hudFlashMiss 0.9s ease;
+}
+
+@keyframes hudFlashEat {
+  0% { border-color: rgba(124, 224, 255, 0.95); box-shadow: 0 0 18px rgba(124, 224, 255, 0.55); }
+  100% { border-color: rgba(134, 180, 255, 0.42); }
+}
+
+@keyframes hudFlashFeast {
+  0% { border-color: rgba(255, 214, 102, 0.98); box-shadow: 0 0 22px rgba(255, 200, 92, 0.65); }
+  100% { border-color: rgba(134, 180, 255, 0.42); }
+}
+
+@keyframes hudFlashTurbo {
+  0% { border-color: rgba(114, 240, 255, 0.98); box-shadow: 0 0 22px rgba(114, 240, 255, 0.68); }
+  100% { border-color: rgba(134, 180, 255, 0.42); }
+}
+
+@keyframes hudFlashMiss {
+  0%, 35% { border-color: rgba(255, 104, 150, 0.98); box-shadow: 0 0 22px rgba(255, 92, 138, 0.72); }
+  100% { border-color: rgba(134, 180, 255, 0.42); }
 }

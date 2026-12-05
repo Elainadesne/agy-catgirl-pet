@@ -1,8 +1,8 @@
 // AGY Catgirl Pet Controller: WebGL2 soft-mesh rig + 2D FX + spring physics + headpat/poke/drag + AGY event reactions + optional .webm hybrid slot
 import { Gfx, loadBitmap, shadowCanvas } from './gl.js';
-import { CAT_FILES, CatRig, OPTIONAL_FILES, R, SIDE, TH, TW, clamp, lerp } from './rig.js';
+import { CAT_FILES, CatRig, OPTIONAL_FILES, OPTIONAL_PROPS, R, SIDE, TH, TW, clamp, lerp } from './rig.js';
 import { PetEffects } from './effects.js';
-import { SpeechBank, toolCategory } from './dialogue.js';
+import { SpeechBank, formatTokens, toolCategory } from './dialogue.js';
 
 const spring = (k, d) => ({ x: 0, v: 0, k, d });
 function stepSpring(s, target, dt) {
@@ -12,10 +12,34 @@ function stepSpring(s, target, dt) {
 }
 const wind = (t, a, b) => Math.sin(t * a) * 0.6 + Math.sin(t * b + 1.3) * 0.4;
 
-const FACES = ['base', 'smug', 'happy', 'focus', 'shock'];
+const FACES = ['base', 'smug', 'happy', 'focus', 'shock', 'eat', 'full'];
 const TURN_PX = 6;
 const RUB_WINDOW = 1.25;
 const SHY_SECS = 3.2;
+
+function playSoftChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const notes = [880, 1174.66];
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.11);
+      gain.gain.setValueAtTime(0.0001, now + idx * 0.11);
+      gain.gain.exponentialRampToValueAtTime(0.06, now + idx * 0.11 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.11 + 0.34);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.11);
+      osc.stop(now + idx * 0.11 + 0.36);
+    });
+    setTimeout(() => ctx.close().catch(() => {}), 700);
+  } catch {}
+}
 
 export class CatgirlPet {
   constructor(opts) {
@@ -26,6 +50,7 @@ export class CatgirlPet {
     this.bubbleTextEl = opts.bubbleTextEl;
     this.statusBadgeEl = opts.statusBadgeEl || null;
     this.statusBadgeTextEl = opts.statusBadgeTextEl || this.statusBadgeEl?.querySelector('#pet-badge-text') || null;
+    this.hudEl = opts.hudEl || null;
     this.videoEl = opts.videoEl || null;
     this.assetBase = opts.assetBase || '/assets/pet/';
     this.webmBase = opts.webmBase || '/assets/webm/';
@@ -51,6 +76,8 @@ export class CatgirlPet {
       speechEnabled: true,
       ambientEnabled: true,
       motionEnabled: true,
+      hudEnabled: true,
+      longTaskChime: true,
       idleSleepSec: 90,
       tuckEdge: false,
       sidePose: 'auto', // 'auto' (闲置只露耳朵,悬停/工作露脑袋) | 'ears' (完全不管只露耳朵) | 'head' (常驻露脑袋)
@@ -96,9 +123,13 @@ export class CatgirlPet {
       tuck: 0,
       tuckTarget: 0,
       peek: 0,
-      expr: { base: 1, smug: 0, happy: 0, focus: 0, shock: 0, blink: 0, talk: 0 },
+      expr: { base: 1, smug: 0, happy: 0, focus: 0, shock: 0, eat: 0, full: 0, blink: 0, talk: 0 },
       wantFace: 'base',
       faceHoldUntil: 0,
+      eatUntil: 0,
+      turboUntil: 0,
+      budgetWarned: false,
+      telemetry: null,
       blinkAt: 2.6,
       blinkT: -1,
       doubleBlink: false,
@@ -165,14 +196,24 @@ export class CatgirlPet {
       this.textures[key] = this.gfx.texture(bmp, bmp.width, bmp.height);
     }
 
-    // Load optional side-edge forearms layer (cat_side_arms.webp) if present
+    // Load optional layers (cat_side_arms, cat_face_eat, cat_face_full) if installed
     for (const [key, file] of Object.entries(OPTIONAL_FILES)) {
       try {
         const bmp = await loadBitmap(`${this.assetBase}${file}${bust}`, false);
         this.bitmaps[key] = bmp;
         this.textures[key] = this.gfx.texture(bmp, bmp.width, bmp.height);
       } catch {
-        // Optional layer not installed yet — side mode still works cleanly with base shoulders
+        // Optional layer not installed yet — engine falls back smoothly
+      }
+    }
+
+    // Load optional 2D FX props (e.g. prop_fish_token.webp) if installed
+    for (const [key, file] of Object.entries(OPTIONAL_PROPS)) {
+      try {
+        const bmp = await loadBitmap(`${this.assetBase}${file}${bust}`, true);
+        this.fx.setPropImage(key, bmp);
+      } catch {
+        // Fallback vector cyber-fish renders cleanly
       }
     }
 
@@ -219,7 +260,15 @@ export class CatgirlPet {
     if (typeof partial?.tuckEdge === 'boolean') {
       this.setSideMode(partial.tuckEdge);
     }
+    this._syncHudVisibility();
     this.resize();
+  }
+
+  _syncHudVisibility() {
+    if (!this.hudEl) return;
+    const show = this.config.hudEnabled !== false;
+    this.hudEl.classList.toggle('hidden', !show);
+    this.hudEl.classList.toggle('side-mode', !!this.st.sideMode);
   }
 
   setSideMode(enabled) {
@@ -227,6 +276,7 @@ export class CatgirlPet {
     this.st.sideMode = next;
     this.st.tuckTarget = next ? 1 : 0;
     this.bubbleEl?.classList.toggle('side-mode', next);
+    this.hudEl?.classList.toggle('side-mode', next);
     if (next) {
       this.st.piv = [356, SIDE.edge];
       this.st.rot = -Math.PI / 2;
@@ -264,8 +314,9 @@ export class CatgirlPet {
     this.gfx.off = [0, 0];
     this.fxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Position feet (standing) or right-edge ledge anchor (side-peek mode)
-    this.st.groundY = this.mode === 'embedded' ? h - 32 : h - 14;
+    // Position feet (standing, reserving crisp bottom clearance for the always-on mini telemetry pill)
+    const hudReserve = this.hudEl && this.config.hudEnabled !== false ? 36 : 14;
+    this.st.groundY = this.mode === 'embedded' ? h - 38 : h - hudReserve;
     const s = this.spriteScale();
     // Reserve ~30 texture-px on right edge for the gripping fingertips to hook cleanly over the sidebar edge!
     this.st.sideEdgeX = w - Math.max(10, Math.round(30 * s));
@@ -448,7 +499,16 @@ export class CatgirlPet {
       case 'Stop':
       case 'done': {
         const reason = String(ev.terminationReason || 'NO_TOOL_CALL');
-        if (reason === 'ERROR' || ev.error) {
+        const longSec = Number(ev.longTaskSec) || 0;
+        if (reason === 'MAX_TOKEN_BUDGET_EXCEEDED') {
+          st.workState = 'error';
+          st.workUntil = st.t + 9;
+          this.setFace('full', 7);
+          this.fx.triggerFullSteam(5);
+          this.fx.spawnErrorPuff(...this.toScreen(...R.headTop));
+          this._setBadge('额度上限');
+          this.say('吃不动啦！本轮触发 Token 上限停机了，快看看上下文吧！', 7, 'shock');
+        } else if (reason === 'ERROR' || ev.error) {
           st.workState = 'error';
           st.workUntil = st.t + 8;
           this.setFace('shock', 6);
@@ -467,10 +527,24 @@ export class CatgirlPet {
           this.setFace('happy', 5.2);
           this.fx.burstStars(...this.toScreen(...R.headTop), 11);
           this._pulseEars(0.2, -0.18);
-          this._setBadge('完工');
-          this.say(ev.text || this.speech.pick('done'), 5.8);
+          this._setBadge(longSec >= 20 ? `耗时 ${Math.round(longSec)}s 完工` : '完工');
+          if (longSec >= 20) {
+            if (this.mode === 'overlay' && this.config.longTaskChime !== false) playSoftChime();
+            this.say(ev.text || this.speech.pick('long_task_done', { sec: Math.round(longSec) }), 6.8, 'happy');
+          } else {
+            this.say(ev.text || this.speech.pick('done'), 5.8);
+          }
           this.playOptionalWebm('done');
         }
+        break;
+      }
+      case 'stall': {
+        const sec = Number(ev.elapsedSec) || 25;
+        this.setFace('shock', 5);
+        this._pulseEars(-0.16, 0.16);
+        this.fx.spawnErrorPuff(...this.toScreen(...R.headTop));
+        this._setBadge(`已等 ${sec}s`, 'shock');
+        this.say(ev.text || this.speech.pick('stall', { sec }), 6.5, 'shock');
         break;
       }
       case 'idle': {
@@ -481,6 +555,184 @@ export class CatgirlPet {
       }
       default:
         break;
+    }
+  }
+
+  // --- Real-Time Telemetry & Quota-Eating Reaction Driver ---
+
+  handleTelemetry(payload) {
+    if (!payload) return;
+    const st = this.st;
+    st.telemetry = payload;
+    this._updateHud(payload);
+
+    if (payload.reset) {
+      st.budgetWarned = false;
+      this.say('今日猫粮账单清零啦，重新记账！', 4.0, 'smug');
+      return;
+    }
+
+    if (!payload.live || !payload.turn) return;
+    const turn = payload.turn;
+    const today = payload.today || {};
+    st.idleSec = 0;
+    if (st.asleep) this.wakeUp(false);
+
+    // 1. /compact checkpoint breeze celebration
+    if (turn.compacted) {
+      this.hop(15);
+      this.setFace('happy', 5.0);
+      this._pulseEars(0.22, -0.2);
+      this.fx.triggerCompactBreeze(...this.toScreen(...R.faceCenter));
+      this._setBadge('上下文瘦身', 'happy');
+      this.say(this.speech.pick('compact_done'), 5.6, 'happy');
+      return;
+    }
+
+    // 2. Turbo speed boost (high effective tok/s)
+    if (turn.turbo) {
+      st.turboUntil = st.t + 2.8;
+      this.fx.triggerTurbo(2.8);
+      this.S.ahoge.v += 4.2;
+      this.S.hairL.v -= 28;
+      this.S.hairR.v -= 24;
+      this.playOptionalWebm('turbo');
+    }
+
+    // 3. Cache shield or Cache Miss sparks
+    if (turn.cacheMissed) {
+      this.fx.triggerCacheMiss(...this.toScreen(...R.hairpin));
+      this.S.tail.v += 3.5;
+      this._pulseEars(-0.24, 0.24);
+    } else if (turn.cacheHitRate >= 85 && turn.cacheReadTokens >= 15_000) {
+      this.fx.triggerCacheShield(...this.toScreen(...R.hairpin));
+    }
+
+    // 4. Quota-Eating parabolic fish/token meal animation!
+    const bill = turn.billableUnits || 0;
+    const mealSize = turn.mealSize || 'snack';
+    const isFeast = mealSize === 'feast';
+    const count = isFeast ? 7 : mealSize === 'meal' ? 4 : 2;
+    const fromX = st.sideMode ? 12 : 16;
+    const fromY = st.sideMode ? st.sideCenterY - 12 : Math.max(80, st.h * 0.44);
+    const label = turn.cacheMissed
+      ? `暴吃 ${formatTokens(turn.inputTokens)}!`
+      : isFeast
+        ? `大餐 +${formatTokens(bill)}`
+        : `+${formatTokens(bill)}`;
+
+    st.eatUntil = st.t + 1.4 + count * 0.14;
+    this.setFace('eat', 1.8 + count * 0.14);
+
+    this.fx.spawnQuotaMeal({
+      fromX,
+      fromY,
+      count,
+      gold: isFeast,
+      label,
+      onBite: (isLast, gold) => {
+        st.sqV = gold ? -4.2 : -2.9;
+        this.S.ahoge.v += gold ? 2.8 : 1.5;
+        this._pulseEars(0.14, -0.14);
+        st.talkUntil = Math.max(st.talkUntil, st.t + 0.35);
+        if (isLast && (isFeast || (today.budgetPct || 0) >= 85)) {
+          this.setFace('full', 4.6);
+          this.fx.triggerFullSteam(4.2);
+          this.playOptionalWebm(isFeast ? 'eat_feast' : 'full_roll');
+        }
+      },
+    });
+
+    // 5. Pick the single highest-priority snarky telemetry roast (avoid spamming over fresh errors)
+    const vars = {
+      cost: formatTokens(bill),
+      inp: formatTokens(turn.inputTokens),
+      saved: formatTokens(Math.round((turn.cacheReadTokens || 0) * 0.9)),
+      hit: Math.round(turn.cacheHitRate || 0),
+      spd: turn.tokPerSec ? turn.tokPerSec.toFixed(1) : '--',
+      pct: Math.round(turn.contextPct || 0),
+      ctx: formatTokens(turn.totalContext),
+      model: turn.modelShort || turn.model || '新模型',
+    };
+
+    const budgetPct = Number(today.budgetPct) || 0;
+    if (turn.cacheMissed) {
+      this.setFace('shock', 5.5);
+      this._setBadge('缓存全掉!', 'shock');
+      this.say(this.speech.pick('cache_miss', vars), 6.5, 'shock');
+    } else if (turn.contextWarn >= 85) {
+      this._setBadge(`上下文 ${vars.pct}%`, 'shock');
+      this.say(this.speech.pick('context_warn_85', vars), 6.5, 'shock');
+    } else if (budgetPct >= 85 && !st.budgetWarned && !turn.simulated) {
+      st.budgetWarned = true;
+      this.setFace('full', 5.5);
+      this.fx.triggerFullSteam(4.8);
+      this._setBadge(`预算 ${Math.round(budgetPct)}%`, 'shock');
+      this.say(this.speech.pick('budget_high', { pct: Math.round(budgetPct) }), 6.5, 'shock');
+    } else if (turn.turbo) {
+      this._setBadge(`涡轮 ${vars.spd}/s`, 'focus');
+      this.say(this.speech.pick('speed_turbo', vars), 5.4, 'focus');
+    } else if (isFeast) {
+      this._setBadge(`吃撑 +${vars.cost}`, 'happy');
+      this.say(this.speech.pick('eat_feast', vars), 6.0, 'happy');
+    } else if (turn.contextWarn >= 65) {
+      this._setBadge(`上下文 ${vars.pct}%`, 'focus');
+      this.say(this.speech.pick('context_warn_65', vars), 5.6, 'focus');
+    } else if (turn.modelChanged) {
+      const heavy = /neon|pro|opus|xhigh|ultra|max/i.test(turn.model || '');
+      this.say(this.speech.pick(heavy ? 'model_switch_heavy' : 'model_switch_light', vars), 5.4, 'smug');
+    } else if (turn.cacheHitRate >= 85 && turn.cacheReadTokens >= 15_000 && (turn.simulated || st.t > st.bubbleUntil - 0.8)) {
+      this._setBadge(`缓存 ${vars.hit}%`, 'focus');
+      this.say(this.speech.pick('cache_hit_high', vars), 5.0, 'happy');
+    } else if (turn.simulated || st.t > st.bubbleUntil - 0.4) {
+      const key = mealSize === 'meal' ? 'eat_meal' : 'eat_snack';
+      this.say(this.speech.pick(key, vars), 4.6, 'happy');
+    }
+  }
+
+  _updateHud(payload) {
+    if (!this.hudEl) return;
+    const today = payload.today || {};
+    const turn = payload.turn || payload.latestTurn || null;
+    const spdEl = this.hudEl.querySelector('#hud-spd');
+    const cacheEl = this.hudEl.querySelector('#hud-cache');
+    const quotaEl = this.hudEl.querySelector('#hud-quota');
+    const barEl = this.hudEl.querySelector('#hud-bar-fill');
+
+    const spd = turn?.tokPerSec || today.avgTokPerSec || 0;
+    const hit = turn && (turn.inputTokens + turn.cacheReadTokens > 0) ? turn.cacheHitRate : today.avgCacheHitRate || 0;
+    const used = today.billableUnits || 0;
+    const pct = Math.min(100, Math.max(0, Number(today.budgetPct) || 0));
+
+    if (spdEl) spdEl.textContent = spd > 0 ? `⚡${spd.toFixed(0)}/s` : '⚡--/s';
+    if (cacheEl) cacheEl.textContent = hit > 0 || turn?.cacheMissed ? `💾${Math.round(hit)}%` : '💾--%';
+    if (quotaEl) quotaEl.textContent = `🐟${formatTokens(used)}`;
+
+    if (barEl) {
+      barEl.style.width = `${pct}%`;
+      barEl.dataset.level = pct >= 85 ? 'danger' : pct >= 60 ? 'warn' : 'ok';
+    }
+
+    const tipParts = [
+      payload.activeModelShort ? `模型 ${payload.activeModelShort}` : '',
+      spd > 0 ? `速度 ${spd.toFixed(1)} tok/s` : '',
+      `缓存命中 ${Math.round(hit)}%`,
+      turn?.totalContext ? `上下文 ${formatTokens(turn.totalContext)} (${turn.contextPct}%)` : '',
+      `今日已吃 ${formatTokens(used)} / ${formatTokens(today.budgetUnits || 5_000_000)} (${Math.round(today.budgetPct || 0)}%)`,
+    ].filter(Boolean);
+    this.hudEl.title = tipParts.join(' · ');
+
+    if (payload.live && turn) {
+      const flashCls = turn.cacheMissed
+        ? 'flash-miss'
+        : turn.turbo
+          ? 'flash-turbo'
+          : turn.mealSize === 'feast'
+            ? 'flash-feast'
+            : 'flash-eat';
+      this.hudEl.classList.remove('flash-miss', 'flash-turbo', 'flash-feast', 'flash-eat');
+      void this.hudEl.offsetWidth;
+      this.hudEl.classList.add(flashCls);
     }
   }
 
@@ -505,7 +757,11 @@ export class CatgirlPet {
   }
 
   setFace(face, durationSec = 4) {
-    this.st.wantFace = FACES.includes(face) ? face : 'base';
+    let resolved = FACES.includes(face) ? face : 'base';
+    // Graceful fallback if optional redrawn expression texture isn't installed yet
+    if (resolved === 'eat' && !this.textures.eat) resolved = 'happy';
+    if (resolved === 'full' && !this.textures.full) resolved = 'happy';
+    this.st.wantFace = resolved;
     this.st.faceHoldUntil = durationSec > 0 ? this.st.t + durationSec : 0;
   }
 
@@ -922,6 +1178,8 @@ export class CatgirlPet {
           st.dragging ||
           st.workState !== 'idle' ||
           t < st.bubbleUntil ||
+          t < st.eatUntil ||
+          this.fx.meals.length > 0 ||
           st.pat > 0.05 ||
           st.idleSec < 6.0;
         targetSidePeek = st.asleep ? 0.0 : activeNeed ? 1.0 : 0.0;
@@ -1027,20 +1285,25 @@ export class CatgirlPet {
     }
 
     // Ahoge bounces cheerfully or droops when sleeping/error
+    const turboMul = t < st.turboUntil ? 2.6 : 1.0;
     const ahogeT = st.asleep
       ? 0.24
       : st.workState === 'error'
         ? 0.3
         : motion
-          ? wind(t, 1.35, 2.2) * 0.12 - headTilt * 1.1
+          ? (wind(t, 1.35 * turboMul, 2.2 * turboMul) * 0.12 - headTilt * 1.1) * (t < st.turboUntil ? 1.8 : 1)
           : 0;
 
-    // Fluffy cat tail swishes lazily in idle, faster when working/done, slow when sleepy
-    const tailFreq = st.asleep ? 0.5 : st.workState === 'done' ? 3.8 : st.workState === 'working' ? 2.4 : 1.15;
+    // Fluffy cat tail swishes lazily in idle, faster when working/done/turbo, slow when sleepy
+    const tailFreq =
+      (st.asleep ? 0.5 : st.workState === 'done' ? 3.8 : st.workState === 'working' ? 2.4 : 1.15) *
+      (t < st.turboUntil ? 1.7 : 1);
     const tailAmp = st.asleep ? 0.08 : st.workState === 'done' ? 0.28 : st.workState === 'error' ? 0.24 : 0.17;
     const tailT = motion ? Math.sin(t * tailFreq) * tailAmp + Math.sin(t * tailFreq * 0.47 + 1.1) * (tailAmp * 0.4) : 0;
 
-    const hairWind = motion ? wind(t, 0.95, 1.65) * 9.0 : 0;
+    const hairWind = motion
+      ? wind(t, 0.95 * turboMul, 1.65 * turboMul) * 9.0 * (t < st.turboUntil ? 2.1 : 1) + (t < st.turboUntil ? -14 : 0)
+      : 0;
     const armBob = motion
       ? st.workState === 'working'
         ? Math.sin(t * 7.5) * 0.065
@@ -1066,6 +1329,7 @@ export class CatgirlPet {
       headTop: this.toScreen(...R.headTop),
       hairpin: this.toScreen(...R.hairpin),
       faceCenter: this.toScreen(...R.faceCenter),
+      mouth: this.toScreen(...R.mouth),
     };
     this.fx.update(dt, st, anchors);
   }
@@ -1088,6 +1352,7 @@ export class CatgirlPet {
       headTop: this.toScreen(...R.headTop),
       hairpin: this.toScreen(...R.hairpin),
       faceCenter: this.toScreen(...R.faceCenter),
+      mouth: this.toScreen(...R.mouth),
     };
     this.fx.draw(ctx, this.st, anchors, s);
   }

@@ -1,6 +1,6 @@
-// Snarky / Deadpan Catgirl (吐槽系猫娘) dialogue bank with anti-repeat cooldown
+// Snarky / Deadpan Catgirl (吐槽系猫娘) dialogue bank with anti-repeat cooldown & telemetry reactions
 
-const COOLDOWN_MS = 150_000; // Same line won't repeat within 2.5 minutes
+const COOLDOWN_MS = 120_000; // Same line won't repeat within 2 minutes
 
 export const LINES = {
   greet: [
@@ -59,6 +59,10 @@ export const LINES = {
     '完工～记得顺手摸摸头当报酬啊。',
     '交差！这波发挥还算稳，给猫记一功。',
   ],
+  long_task_done: [
+    '喂！跑了 {sec} 秒的大活儿终于完工啦，别切屏摸鱼了快回来看！',
+    '叮咚～足足肝了 {sec} 秒，本猫替你盯完了，速来验收！',
+  ],
   cancel: [
     '欸？半路叫停？行吧，那我原地切换摸鱼模式。',
     '撤回了啊……正好，我爪子都酸了。',
@@ -115,7 +119,74 @@ export const LINES = {
     '耳朵动一下不是在卖萌，是在接收信号。',
     '要是困了就歇会儿，猫都替你累得慌。',
   ],
+
+  // --- Telemetry & Quota-Eating Lines ---
+  eat_snack: [
+    '啊呜！嚼掉 {cost} 额度小鱼干，塞牙缝刚刚好～',
+    '投喂收到！{cost} 额度入口即化，速度 {spd} tok/s。',
+    '吧唧吧唧……刚那轮才花了 {cost}，勤俭持家嘛。',
+  ],
+  eat_meal: [
+    '哦豁，投喂 {cost} 额度正餐！本猫先炫为敬！',
+    '咕噜吞下 {cost} Token 等价额度，这波干活管饱！',
+    '开饭啦～刚吃掉 {cost}，缓存命中 {hit}% 还算体面。',
+  ],
+  eat_feast: [
+    '唔哇！！一口狂吞 {cost} 豪华大餐，猫要吃撑打嗝了……嗝！',
+    '好家伙这顿 {cost} 额度满汉全席！主人你钱包还扛得住吗？',
+    '饱了饱了真吃不下了……刚那口直接炫掉 {cost}，太奢侈啦！',
+  ],
+  cache_miss: [
+    '炸毛警报！刚 {inp} 新输入缓存 0% 命中，直接烧满价额度了喂！',
+    '完蛋，缓存全掉了！{inp} Token 原价现烤，我替你心疼三秒！',
+    '喂！刚才缓存断档吃了 {inp} 生肉，赶紧稳住前缀别瞎切系统提示！',
+  ],
+  cache_hit_high: [
+    '漂亮！缓存命中 {hit}%，这一轮白嫖省下 {saved} Token，真香！',
+    '省钱小能手上线～缓存狂吃 {hit}%，替你保住 {saved} 额度！',
+  ],
+  speed_turbo: [
+    '涡轮全开！！刚才飙到 {spd} tok/s，我呆毛都被吹弯了！',
+    '哇哦 {spd} tok/s！今天机房是给猫娘加了氮气加速吗？',
+    '嗖地一下就吐完了（{spd} tok/s），这手感才像话嘛！',
+  ],
+  stall: [
+    '喂……已经转圈 {sec} 秒没动静了，是不是卡终端审批或撞限流了？',
+    '猫都快打哈欠了（已等 {sec} 秒），快瞟一眼是不是卡住啦！',
+  ],
+  context_warn_65: [
+    '提醒一嘴：当前上下文已经堆到 {pct}%（{ctx}）了，抽空可以 /compact 瘦个身。',
+    '脑容量过 {pct}% 啦～再塞下去猫耳都要冒烟咯，记得看情况 /compact！',
+  ],
+  context_warn_85: [
+    '红色预警！上下文飙到 {pct}%（{ctx}）了，快敲 /compact 倒倒垃圾！',
+    '撑爆了撑爆了！上下文 {pct}% 啦，再不 /compact 额度要按吨烧了！',
+  ],
+  compact_done: [
+    '呼——刚 /compact 完脑子轻快多了，连发卡都变轻盈了喵！',
+    '上下文瘦身完成！多余废话打包清掉，又能神清气爽继续肝啦～',
+  ],
+  model_switch_heavy: [
+    '哟，换上 {model} 重炮了？行，今天猫粮管饱！',
+    '切到 {model} 了啊，这波看来是硬骨头，本猫打起精神盯紧点。',
+  ],
+  model_switch_light: [
+    '切到 {model} 省钱模式啦？小鱼干减半我也忍了。',
+    '换轻量模型 {model} 了，主打一个细水长流是吧？',
+  ],
+  budget_high: [
+    '滴滴滴！今日自定额度预算已经吃掉 {pct}% 了，悠着点花呀主人！',
+    '猫粮罐头快见底了（已用 {pct}%），再狂飙就要啃空气啦！',
+  ],
 };
+
+export function formatTokens(n) {
+  const num = Number(n) || 0;
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(2)}M`;
+  if (num >= 10_000) return `${(num / 1_000).toFixed(1)}k`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(2)}k`;
+  return String(Math.round(num));
+}
 
 export function toolCategory(toolName = '') {
   const n = String(toolName).toLowerCase();
@@ -133,7 +204,7 @@ export class SpeechBank {
     this.recent = new Map();
   }
 
-  pick(category) {
+  pick(category, vars = null) {
     const pool = LINES[category];
     if (!pool || pool.length === 0) return null;
     const now = Date.now();
@@ -141,6 +212,7 @@ export class SpeechBank {
     const list = fresh.length > 0 ? fresh : pool;
     const chosen = list[Math.floor(Math.random() * list.length)];
     this.recent.set(chosen, now);
-    return chosen;
+    if (!vars) return chosen;
+    return chosen.replace(/\{(\w+)\}/g, (_m, k) => (vars[k] !== undefined ? String(vars[k]) : ''));
   }
 }
