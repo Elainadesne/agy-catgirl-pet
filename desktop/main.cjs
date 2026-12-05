@@ -1,0 +1,425 @@
+'use strict';
+// Electron Transparent Overlay Window for AGY Catgirl Pet
+// Anchors cleanly into Antigravity's bottom-right corner (the red box next to the input bar),
+// with pixel-accurate click-through, non-focus-stealing interaction, tray icon, and live config sync.
+
+let electronApi;
+try {
+  electronApi = require('electron');
+} catch (err) {
+  process.stderr.write(
+    `[agy-catgirl-pet] Electron failed to load (ELECTRON_RUN_AS_NODE=${JSON.stringify(process.env.ELECTRON_RUN_AS_NODE ?? null)}): ${err.message}\n`,
+  );
+  process.exit(3);
+}
+
+const path = require('node:path');
+const http = require('node:http');
+const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, shell } = electronApi;
+const { AgyWindowTracker } = require('./window-tracker.cjs');
+
+const SERVER_URL = process.env.PET_SERVER_URL || 'http://127.0.0.1:17342';
+const ASSET_DIR = path.resolve(__dirname, '..', 'assets', 'pet');
+const BASE_W = 264;
+const BASE_H = 344;
+const RIGHT_GAP = 18; // Keeps AGY's right scrollbar 100% uncovered!
+const BOTTOM_GAP = 10;
+
+app.setName('agy-catgirl-pet-desktop');
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.agy.catgirl.pet');
+}
+
+// Single-instance lock so we never spawn duplicate catgirls
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+  process.exit(0);
+}
+
+let win = null;
+let tray = null;
+let tracker = null;
+let ignoreMouse = true;
+let userHidden = false;
+let dragging = false;
+let lastAgyInfo = { found: false, minimized: false, active: false, dpi: 96, rect: null };
+
+let cfg = {
+  scale: 1.0,
+  anchorMode: 'attach-agy', // 'attach-agy' | 'desktop'
+  offsetX: 0,
+  offsetY: 0,
+  desktopX: null,
+  desktopY: null,
+  tuckEdge: false,
+  speechEnabled: true,
+  ambientEnabled: true,
+  motionEnabled: true,
+  idleSleepSec: 90,
+};
+
+function winDims() {
+  const s = Math.max(0.65, Math.min(1.6, Number(cfg.scale) || 1.0));
+  return {
+    width: Math.round(BASE_W * s),
+    height: Math.round(BASE_H * s),
+  };
+}
+
+function setIgnore(ignore) {
+  if (!win || win.isDestroyed()) return;
+  if (ignoreMouse === ignore) return;
+  ignoreMouse = ignore;
+  win.setIgnoreMouseEvents(ignore, { forward: true });
+}
+
+function postJson(urlPath, body) {
+  return new Promise((resolve) => {
+    try {
+      const u = new URL(urlPath, SERVER_URL);
+      const data = JSON.stringify(body || {});
+      const req = http.request(
+        {
+          hostname: u.hostname,
+          port: u.port,
+          path: u.pathname,
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Content-Length': Buffer.byteLength(data),
+          },
+          timeout: 1500,
+        },
+        (res) => {
+          res.resume();
+          resolve(true);
+        },
+      );
+      req.on('error', () => resolve(false));
+      req.on('timeout', () => {
+        req.destroy();
+        resolve(false);
+      });
+      req.write(data);
+      req.end();
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+function fetchJson(urlPath) {
+  return new Promise((resolve) => {
+    try {
+      const u = new URL(urlPath, SERVER_URL);
+      const req = http.get({ hostname: u.hostname, port: u.port, path: u.pathname, timeout: 1500 }, (res) => {
+        let raw = '';
+        res.setEncoding('utf8');
+        res.on('data', (c) => (raw += c));
+        res.on('end', () => {
+          try {
+            resolve(JSON.parse(raw));
+          } catch {
+            resolve(null);
+          }
+        });
+      });
+      req.on('error', () => resolve(null));
+      req.on('timeout', () => {
+        req.destroy();
+        resolve(null);
+      });
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+function computeTargetBounds() {
+  const { width, height } = winDims();
+  const primary = screen.getPrimaryDisplay().workArea;
+
+  if (cfg.anchorMode === 'attach-agy' && lastAgyInfo.found && lastAgyInfo.rect) {
+    // Convert physical Win32 DWM bounds to Electron DIP bounds accurately across multi-DPI monitors
+    const pr = lastAgyInfo.rect;
+    let dip;
+    try {
+      dip = screen.screenToDipRect(win || null, {
+        x: pr.left,
+        y: pr.top,
+        width: Math.max(100, pr.right - pr.left),
+        height: Math.max(100, pr.bottom - pr.top),
+      });
+    } catch {
+      const scale = (lastAgyInfo.dpi || 96) / 96;
+      dip = {
+        x: Math.round(pr.left / scale),
+        y: Math.round(pr.top / scale),
+        width: Math.round((pr.right - pr.left) / scale),
+        height: Math.round((pr.bottom - pr.top) / scale),
+      };
+    }
+
+    const x = Math.round(dip.x + dip.width - width - RIGHT_GAP + (cfg.offsetX || 0));
+    const y = Math.round(dip.y + dip.height - height - BOTTOM_GAP + (cfg.offsetY || 0));
+    return { x, y, width, height };
+  }
+
+  // Desktop mode (or fallback when AGY window isn't open)
+  const x =
+    typeof cfg.desktopX === 'number'
+      ? Math.round(cfg.desktopX)
+      : Math.round(primary.x + primary.width - width - 22);
+  const y =
+    typeof cfg.desktopY === 'number'
+      ? Math.round(cfg.desktopY)
+      : Math.round(primary.y + primary.height - height - 10);
+  return { x, y, width, height };
+}
+
+function syncWindowPositionAndVisibility() {
+  if (!win || win.isDestroyed() || dragging) return;
+
+  if (userHidden) {
+    if (win.isVisible()) win.hide();
+    return;
+  }
+
+  if (cfg.anchorMode === 'attach-agy' && lastAgyInfo.found) {
+    const shouldShow = !lastAgyInfo.minimized && lastAgyInfo.active;
+    if (!shouldShow) {
+      if (win.isVisible()) win.hide();
+      return;
+    }
+  }
+
+  const next = computeTargetBounds();
+  const cur = win.getBounds();
+  if (cur.x !== next.x || cur.y !== next.y || cur.width !== next.width || cur.height !== next.height) {
+    win.setBounds(next, false);
+  }
+  if (!win.isVisible()) {
+    win.showInactive();
+    win.setAlwaysOnTop(true, 'screen-saver');
+    win.setSkipTaskbar(true);
+  }
+}
+
+function saveConfigPatch(patch) {
+  Object.assign(cfg, patch);
+  void postJson('/api/config', patch);
+  rebuildTrayMenu();
+  syncWindowPositionAndVisibility();
+}
+
+function buildContextMenu() {
+  return Menu.buildFromTemplate([
+    {
+      label: '戳一下吐槽',
+      click: () => win?.webContents.send('pet:command', { type: 'poke' }),
+    },
+    {
+      label: '打盹 / 叫醒',
+      click: () => win?.webContents.send('pet:command', { type: 'toggle-sleep' }),
+    },
+    {
+      label: cfg.tuckEdge ? '从侧边探出来' : '缩到红框边缘',
+      click: () => {
+        const next = !cfg.tuckEdge;
+        saveConfigPatch({ tuckEdge: next });
+        win?.webContents.send('pet:command', { type: 'tuck', value: next });
+      },
+    },
+    { type: 'separator' },
+    {
+      label: '定位模式：贴附 AGY 右下角',
+      type: 'radio',
+      checked: cfg.anchorMode === 'attach-agy',
+      click: () => saveConfigPatch({ anchorMode: 'attach-agy', offsetX: 0, offsetY: 0 }),
+    },
+    {
+      label: '定位模式：全桌面常驻置顶',
+      type: 'radio',
+      checked: cfg.anchorMode === 'desktop',
+      click: () => saveConfigPatch({ anchorMode: 'desktop' }),
+    },
+    {
+      label: '复位到右下角红框',
+      click: () => saveConfigPatch({ offsetX: 0, offsetY: 0, desktopX: null, desktopY: null, tuckEdge: false }),
+    },
+    { type: 'separator' },
+    {
+      label: '打开设置面板',
+      click: () => shell.openExternal(`${SERVER_URL}/panel`),
+    },
+    {
+      label: userHidden ? '显示猫娘' : '暂时隐藏',
+      click: () => {
+        userHidden = !userHidden;
+        rebuildTrayMenu();
+        syncWindowPositionAndVisibility();
+      },
+    },
+    {
+      label: '退出桌宠',
+      click: () => app.quit(),
+    },
+  ]);
+}
+
+function rebuildTrayMenu() {
+  if (!tray) return;
+  tray.setContextMenu(buildContextMenu());
+}
+
+async function createPetWindow() {
+  const remote = await fetchJson('/api/config');
+  if (remote && typeof remote === 'object') {
+    Object.assign(cfg, remote);
+  }
+
+  const initBounds = computeTargetBounds();
+  win = new BrowserWindow({
+    x: initBounds.x,
+    y: initBounds.y,
+    width: initBounds.width,
+    height: initBounds.height,
+    title: 'agy-catgirl-pet',
+    transparent: true,
+    backgroundColor: '#00000000',
+    frame: false,
+    hasShadow: false,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    focusable: false,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      backgroundThrottling: false,
+    },
+  });
+
+  win.setAlwaysOnTop(true, 'screen-saver');
+  win.setSkipTaskbar(true);
+  win.setIgnoreMouseEvents(true, { forward: true });
+
+  await win.loadURL(`${SERVER_URL}/overlay`);
+  win.showInactive();
+
+  // Safety click-through watchdog: re-enable ignore if pointer leaves window bounds
+  const cursorWatchdog = setInterval(() => {
+    if (!win || win.isDestroyed() || dragging || ignoreMouse) return;
+    const pt = screen.getCursorScreenPoint();
+    const b = win.getBounds();
+    const inside = pt.x >= b.x && pt.x <= b.x + b.width && pt.y >= b.y && pt.y <= b.y + b.height;
+    if (!inside) setIgnore(true);
+  }, 140);
+
+  // Periodic config sync from server (handles edits made inside AGY Aux Pane!)
+  const cfgSync = setInterval(async () => {
+    if (!win || win.isDestroyed() || dragging) return;
+    const latest = await fetchJson('/api/config');
+    if (!latest) return;
+    const changed =
+      latest.scale !== cfg.scale ||
+      latest.anchorMode !== cfg.anchorMode ||
+      latest.tuckEdge !== cfg.tuckEdge ||
+      latest.offsetX !== cfg.offsetX ||
+      latest.offsetY !== cfg.offsetY;
+    Object.assign(cfg, latest);
+    if (changed) {
+      rebuildTrayMenu();
+      syncWindowPositionAndVisibility();
+    }
+  }, 1500);
+
+  win.on('closed', () => {
+    clearInterval(cursorWatchdog);
+    clearInterval(cfgSync);
+    win = null;
+  });
+}
+
+function createTray() {
+  const iconPath = path.join(ASSET_DIR, 'tray_icon.png');
+  const img = nativeImage.createFromPath(iconPath);
+  tray = new Tray(img.isEmpty() ? nativeImage.createEmpty() : img);
+  tray.setToolTip('AGY 猫娘桌宠（右键菜单）');
+  tray.on('click', () => {
+    userHidden = !userHidden;
+    rebuildTrayMenu();
+    syncWindowPositionAndVisibility();
+  });
+  rebuildTrayMenu();
+}
+
+// --- IPC ---
+ipcMain.on('pet:set-ignore', (_e, ignore) => {
+  if (!dragging) setIgnore(!!ignore);
+});
+
+ipcMain.on('pet:drag-delta', (_e, { dx, dy }) => {
+  if (!win || win.isDestroyed()) return;
+  dragging = true;
+  setIgnore(false);
+  const b = win.getBounds();
+  win.setBounds({ x: b.x + dx, y: b.y + dy, width: b.width, height: b.height }, false);
+});
+
+ipcMain.on('pet:drag-end', () => {
+  if (!win || win.isDestroyed()) return;
+  dragging = false;
+  const b = win.getBounds();
+
+  if (cfg.anchorMode === 'attach-agy' && lastAgyInfo.found && lastAgyInfo.rect) {
+    const base = computeTargetBounds();
+    const baseNoOffX = base.x - (cfg.offsetX || 0);
+    const baseNoOffY = base.y - (cfg.offsetY || 0);
+    const newOffX = b.x - baseNoOffX;
+    const newOffY = b.y - baseNoOffY;
+    // If dragged right up against the AGY right border, snap into edge-tuck peek!
+    const nearRightEdge = newOffX > 36;
+    saveConfigPatch({
+      offsetX: nearRightEdge ? 14 : newOffX,
+      offsetY: newOffY,
+      tuckEdge: nearRightEdge,
+    });
+    if (nearRightEdge) {
+      win.webContents.send('pet:command', { type: 'tuck', value: true });
+    }
+  } else {
+    saveConfigPatch({ desktopX: b.x, desktopY: b.y });
+  }
+});
+
+ipcMain.on('pet:open-context-menu', () => {
+  if (!win || win.isDestroyed()) return;
+  const menu = buildContextMenu();
+  menu.popup({ window: win });
+});
+
+app.whenReady().then(async () => {
+  createTray();
+  tracker = new AgyWindowTracker();
+  tracker.on('update', (info) => {
+    lastAgyInfo = info;
+    syncWindowPositionAndVisibility();
+  });
+  tracker.start();
+  await createPetWindow();
+});
+
+app.on('before-quit', () => {
+  tracker?.stop();
+});
+
+app.on('window-all-closed', () => {
+  app.quit();
+});

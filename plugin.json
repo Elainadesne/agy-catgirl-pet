@@ -1,0 +1,13 @@
+{
+  "name": "agy-catgirl-pet",
+  "displayName": "AGY 吐槽猫娘桌宠",
+  "version": "1.0.0",
+  "description": "Antigravity 吐槽系猫娘桌宠：WebGL2 软变形与弹簧物理活立绘，默认贴附在 AGY 窗口右下角，通过 Hooks 与 Sidecar 实时联动思考、工具执行、报错与完工吐槽。",
+  "logo": "assets/pet/cat_avatar.png",
+  "author": {
+    "name": "Elainadesne",
+    "url": "https://github.com/Elainadesne"
+  },
+  "homepage": "https://github.com/Elainadesne/agy-catgirl-pet",
+  "repository": "https://github.com/Elainadesne/agy-catgirl-pet"
+}

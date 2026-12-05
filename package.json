@@ -1,0 +1,22 @@
+{
+  "name": "agy-catgirl-pet",
+  "version": "1.0.0",
+  "description": "AGY 吐槽系猫娘桌宠：WebGL2 软变形与弹簧物理活立绘 + Electron 透明悬浮小窗（默认贴附 AGY 右下角）+ AGY Hooks/Sidecar 联动与控制台",
+  "license": "MIT",
+  "author": "Elainadesne",
+  "homepage": "https://github.com/Elainadesne/agy-catgirl-pet",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Elainadesne/agy-catgirl-pet.git"
+  },
+  "type": "module",
+  "scripts": {
+    "start": "node server/index.mjs",
+    "desktop": "node scripts/launch-desktop.mjs",
+    "build:assets": "python tools/build_assets.py",
+    "install:agy": "powershell -ExecutionPolicy Bypass -File scripts/install-agy-plugin.ps1"
+  },
+  "dependencies": {
+    "electron": "^35.0.0"
+  }
+}

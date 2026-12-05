@@ -1,0 +1,158 @@
+* {
+  box-sizing: border-box;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+}
+
+.pet-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
+
+.pet-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+  transition: opacity 0.22s ease;
+}
+
+.pet-video {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  max-width: 96%;
+  max-height: 76%;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.22s ease;
+}
+
+/* Snarky catgirl speech bubble — styled to blend cleanly into AGY's dark glass aesthetic */
+.pet-bubble {
+  position: absolute;
+  left: 50%;
+  top: 10px;
+  transform: translateX(-50%) translateY(6px) scale(0.96);
+  max-width: calc(100% - 22px);
+  min-width: 92px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: rgba(18, 20, 36, 0.88);
+  border: 1px solid rgba(138, 178, 255, 0.42);
+  box-shadow: 0 8px 24px rgba(6, 8, 22, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(10px);
+  color: #eef3ff;
+  font-size: 12.5px;
+  line-height: 1.48;
+  letter-spacing: 0.01em;
+  text-align: left;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  z-index: 20;
+}
+
+.pet-bubble::after {
+  content: '';
+  position: absolute;
+  left: 54%;
+  bottom: -6px;
+  width: 10px;
+  height: 10px;
+  background: rgba(18, 20, 36, 0.9);
+  border-right: 1px solid rgba(138, 178, 255, 0.42);
+  border-bottom: 1px solid rgba(138, 178, 255, 0.42);
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.pet-bubble.visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0) scale(1);
+}
+
+.pet-badge {
+  position: absolute;
+  right: 12px;
+  bottom: 10px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(24, 28, 52, 0.82);
+  border: 1px solid rgba(154, 134, 255, 0.48);
+  color: #c8dcff;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+  pointer-events: none;
+  z-index: 15;
+}
+
+.pet-badge.visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* Compact glass context menu */
+.pet-menu {
+  position: absolute;
+  min-width: 148px;
+  padding: 5px;
+  border-radius: 12px;
+  background: rgba(16, 18, 34, 0.94);
+  border: 1px solid rgba(140, 175, 255, 0.38);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(12px);
+  display: none;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 40;
+}
+
+.pet-menu.open {
+  display: flex;
+}
+
+.pet-menu button {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: #e6eeff;
+  font-size: 12px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  transition: background 0.12s ease;
+}
+
+.pet-menu button:hover {
+  background: rgba(118, 152, 255, 0.22);
+}
+
+.pet-menu .sep {
+  height: 1px;
+  margin: 3px 6px;
+  background: rgba(255, 255, 255, 0.1);
+}

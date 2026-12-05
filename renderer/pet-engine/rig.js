@@ -1,0 +1,358 @@
+// AGY Catgirl Soft-Field WebGL2 Rig
+// One clean full-body cutout bent by smooth anatomical weight fields (head, cat ears, wavy side hair,
+// arms, pleated skirt, chest breath) + loose spring parts (ahoge on top, fluffy cat tail behind body)
+// + pixel-aligned expression patches (blink, smug, happy, focus, shock, talk).
+import { gridMesh } from './gl.js';
+
+export const TW = 720;
+export const TH = 1160;
+
+export const FACE = { x: 192, y: 372, w: 326, h: 178 };
+export const AHOGE = { x: 302, y: 50, w: 142, h: 134 };
+export const TAIL = { x: 416, y: 868, w: 200, h: 188 };
+
+export const R = {
+  neck: [354, 566],
+  headTop: [368, 168],
+  earL: [244, 212],
+  earR: [494, 228],
+  hairpin: [506, 314],
+  faceCenter: [354, 456],
+  waist: [356, 742],
+  feet: [356, 1094],
+  shL: [262, 628],
+  hL: [188, 782],
+  shR: [446, 628],
+  hR: [520, 782],
+};
+
+export const CAT_FILES = {
+  base: 'cat_base.webp',
+  ahoge: 'cat_ahoge.webp',
+  tail: 'cat_tail.webp',
+  blink: 'cat_face_blink.webp',
+  smug: 'cat_face_smug.webp',
+  happy: 'cat_face_happy.webp',
+  focus: 'cat_face_focus.webp',
+  shock: 'cat_face_shock.webp',
+  talk: 'cat_face_talk.webp',
+};
+
+export const sm = (a, b, x) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+export const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+export const lerp = (a, b, t) => a + (b - a) * t;
+
+function capsule(p, a, b, r, f) {
+  const abx = b[0] - a[0];
+  const aby = b[1] - a[1];
+  const len2 = abx * abx + aby * aby || 1;
+  const t = clamp(((p[0] - a[0]) * abx + (p[1] - a[1]) * aby) / len2, 0, 1);
+  const dx = p[0] - (a[0] + abx * t);
+  const dy = p[1] - (a[1] + aby * t);
+  return { w: 1 - sm(r, r + f, Math.hypot(dx, dy)), t };
+}
+
+const FIELDS = ['head', 'earL', 'earR', 'hairL', 'hairR', 'armL', 'armR', 'skirt', 'chest'];
+
+function weights(x, y) {
+  const p = [x, y];
+  // Head & neck split right around choker (y ~ 558..592)
+  const head = 1 - sm(554, 594, y);
+
+  // Upright left cat ear (viewer's left): pivot (244, 212), ear extends up-left to (172, 108)
+  const eL = capsule(p, [244, 212], [194, 128], 52, 22);
+  const earL = eL.w * sm(0.08, 0.72, eL.t) * (1 - sm(266, 294, y)) * (1 - sm(276, 306, x));
+
+  // Slightly folded right cat ear (viewer's right): pivot (494, 228), ear extends out-right to (618, 226)
+  const eR = capsule(p, [494, 228], [592, 226], 48, 22);
+  const earR = eR.w * sm(0.08, 0.72, eR.t) * sm(468, 496, x) * (1 - sm(286, 316, y));
+
+  // Left & right arms
+  const al = capsule(p, R.shL, R.hL, 42, 14);
+  const ar = capsule(p, R.shR, R.hR, 42, 14);
+
+  // Lower wavy indigo-to-cyan side hair locks below cheek line
+  const belowCheek = sm(488, 610, y);
+  const hairL = belowCheek * (1 - sm(224, 260, x)) * (1 - al.w * 0.85);
+  const hairR = belowCheek * sm(454, 490, x) * (1 - ar.w * 0.85);
+
+  // Pleated skirt + gradient ribbons
+  const skirt =
+    Math.pow(sm(746, 876, y), 1.35) *
+    sm(186, 214, x) *
+    (1 - sm(502, 530, x)) *
+    (1 - sm(878, 910, y));
+
+  // Chest/upper-body breathing field rising smoothly from waist
+  const chest = sm(752, 576, y);
+
+  return {
+    head,
+    earL,
+    earR,
+    armL: al.w * sm(0.05, 0.9, al.t),
+    armR: ar.w * sm(0.05, 0.9, ar.t),
+    hairL,
+    hairR,
+    skirt,
+    chest,
+  };
+}
+
+const PARTS = {
+  // Drawn BEHIND cat_base so its root tucks seamlessly behind her right leg
+  tail: {
+    r: [TAIL.x, TAIL.y, TAIL.w, TAIL.h],
+    root: [446, 916],
+    end: [568, 1022],
+    spring: 'tail',
+    stiff: 0.16,
+    ride: ['chest'],
+    grid: [10, 10],
+    behind: true,
+  },
+  // Drawn OVER cat_base on top of head crown
+  ahoge: {
+    r: [AHOGE.x, AHOGE.y, AHOGE.w, AHOGE.h],
+    root: [388, 168],
+    end: [362, 72],
+    spring: 'ahoge',
+    stiff: 0.22,
+    ride: ['head', 'chest'],
+    grid: [8, 8],
+    behind: false,
+  },
+};
+
+function patchMesh(body, r) {
+  const uv = new Float32Array(body.n * 2);
+  for (let k = 0; k < body.n; k++) {
+    uv[k * 2] = (body.rest[k * 2] - r.x) / r.w;
+    uv[k * 2 + 1] = (body.rest[k * 2 + 1] - r.y) / r.h;
+  }
+  const cols = body.cols;
+  const cw = TW / cols;
+  const rh = TH / body.rows;
+  const i0 = Math.max(0, Math.floor(r.x / cw));
+  const i1 = Math.min(cols, Math.ceil((r.x + r.w) / cw));
+  const j0 = Math.max(0, Math.floor(r.y / rh));
+  const j1 = Math.min(body.rows, Math.ceil((r.y + r.h) / rh));
+  const idx = new Uint16Array((i1 - i0) * (j1 - j0) * 6);
+  let q = 0;
+  for (let j = j0; j < j1; j++) {
+    for (let i = i0; i < i1; i++) {
+      const a = j * (cols + 1) + i;
+      const b = a + 1;
+      const c = a + cols + 1;
+      const d = c + 1;
+      idx.set([a, b, c, b, d, c], q);
+      q += 6;
+    }
+  }
+  return {
+    n: body.n,
+    cols: body.cols,
+    rows: body.rows,
+    uv,
+    rest: body.rest,
+    pos: body.pos,
+    idx,
+    count: idx.length,
+    over: body,
+    vao: null,
+    pb: null,
+    ub: null,
+    ib: null,
+  };
+}
+
+export class CatRig {
+  constructor() {
+    this.body = gridMesh(48, 72);
+    this.shadow = gridMesh(2, 2);
+    this.W = {};
+    for (const f of FIELDS) this.W[f] = new Float32Array(this.body.n);
+
+    for (let k = 0; k < this.body.n; k++) {
+      const x = this.body.uv[k * 2] * TW;
+      const y = this.body.uv[k * 2 + 1] * TH;
+      this.body.rest[k * 2] = x;
+      this.body.rest[k * 2 + 1] = y;
+      const w = weights(x, y);
+      for (const f of FIELDS) this.W[f][k] = w[f];
+    }
+
+    this.face = patchMesh(this.body, FACE);
+
+    this.parts = {};
+    for (const [name, def] of Object.entries(PARTS)) {
+      const m = gridMesh(def.grid[0], def.grid[1]);
+      const part = { ...def, mesh: m, own: new Float32Array(m.n), w: {} };
+      for (const f of def.ride) part.w[f] = new Float32Array(m.n);
+      for (let k = 0; k < m.n; k++) {
+        const x = def.r[0] + m.uv[k * 2] * def.r[2];
+        const y = def.r[1] + m.uv[k * 2 + 1] * def.r[3];
+        m.rest[k * 2] = x;
+        m.rest[k * 2 + 1] = y;
+        const cap = capsule([x, y], def.root, def.end, 0, 1);
+        part.own[k] = def.stiff + (1 - def.stiff) * sm(0, 1, cap.t);
+        const w = weights(x, y);
+        for (const f of def.ride) part.w[f][k] = w[f];
+      }
+      this.parts[name] = part;
+    }
+
+    this.hitMap = null;
+  }
+
+  meshes() {
+    return [this.shadow, this.body, this.face, ...Object.values(this.parts).map((p) => p.mesh)];
+  }
+
+  buildHit(alphaRgba, w, h) {
+    const a = new Uint8Array(w * h);
+    for (let i = 0; i < a.length; i++) a[i] = alphaRgba[i * 4 + 3];
+    this.hitMap = { w, h, a };
+  }
+
+  opaque(tx, ty) {
+    const map = this.hitMap;
+    if (!map) return false;
+    const i = Math.floor(tx / 4);
+    const j = Math.floor(ty / 4);
+    if (i < 0 || j < 0 || i >= map.w || j >= map.h) return false;
+    return map.a[j * map.w + i] > 70;
+  }
+
+  pose(st, S, s) {
+    const W = this.W;
+    const body = this.body;
+    const br = (Math.sin(st.t * ((Math.PI * 2) / 3.8)) + 1) * 0.5;
+    const rot = (p, c, a) => {
+      const sn = Math.sin(a);
+      const co = Math.cos(a);
+      const x = p[0] - c[0];
+      const y = p[1] - c[1];
+      p[0] = c[0] + x * co - y * sn;
+      p[1] = c[1] + x * sn + y * co;
+    };
+
+    const p = [0, 0];
+    const cR = Math.cos(st.rot);
+    const sR = Math.sin(st.rot);
+    const sx = Math.sqrt(Math.max(0.4, 2 - st.sq));
+    const place = (m, k) => {
+      const lx = (p[0] - st.piv[0]) * s * sx;
+      const ly = (p[1] - st.piv[1]) * s * st.sq;
+      m.pos[k * 2] = st.P[0] + lx * cR - ly * sR;
+      m.pos[k * 2 + 1] = st.P[1] + lx * sR + ly * cR;
+    };
+
+    // Ground soft shadow quad under feet
+    const sh = this.shadow;
+    const shRx = 148 * s * (1 + (1 - st.sq) * 0.5);
+    const shRy = 22 * s;
+    const shCx = st.P[0];
+    const shCy = st.groundY + 4 * s;
+    for (let k = 0; k < sh.n; k++) {
+      sh.pos[k * 2] = shCx + (sh.uv[k * 2] - 0.5) * 2 * shRx;
+      sh.pos[k * 2 + 1] = shCy + (sh.uv[k * 2 + 1] - 0.5) * 2 * shRy;
+    }
+
+    // Main body mesh
+    for (let k = 0; k < body.n; k++) {
+      p[0] = body.rest[k * 2];
+      p[1] = body.rest[k * 2 + 1];
+      let w;
+      if ((w = W.earL[k])) rot(p, R.earL, S.earL.x * w);
+      if ((w = W.earR[k])) rot(p, R.earR, S.earR.x * w);
+      if ((w = W.hairL[k])) p[0] += S.hairL.x * w * clamp((p[1] - 500) / 340, 0, 1.45);
+      if ((w = W.hairR[k])) p[0] += S.hairR.x * w * clamp((p[1] - 500) / 340, 0, 1.45);
+      if ((w = W.armL[k])) rot(p, R.shL, S.armL.x * w);
+      if ((w = W.armR[k])) rot(p, R.shR, S.armR.x * w);
+      if ((w = W.skirt[k])) p[0] += S.skirt.x * w;
+      if ((w = W.head[k])) {
+        rot(p, R.neck, S.head.x * w);
+        p[0] += S.gazeX.x * w * 5.0;
+        p[1] += S.hx.x * w * 0.7 + S.gazeY.x * w * 4.0;
+      }
+      // Subtle ribcage breath lift
+      p[1] -= 3.2 * br * W.chest[k];
+      place(body, k);
+    }
+
+    // Loose spring parts (tail & ahoge)
+    for (const P of Object.values(this.parts)) {
+      const m = P.mesh;
+      const a = S[P.spring].x;
+      const wh = P.w.head;
+      const wc = P.w.chest;
+      for (let k = 0; k < m.n; k++) {
+        p[0] = m.rest[k * 2];
+        p[1] = m.rest[k * 2 + 1];
+        // Secondary subtle wave bend along tail
+        const extraWave = P.spring === 'tail' ? Math.sin(st.t * 3.1 - P.own[k] * 2.2) * 0.06 * P.own[k] : 0;
+        rot(p, P.root, (a + extraWave) * P.own[k]);
+        if (wh && wh[k]) {
+          rot(p, R.neck, S.head.x * wh[k]);
+          p[0] += S.gazeX.x * wh[k] * 5.0;
+          p[1] += S.hx.x * wh[k] * 0.7 + S.gazeY.x * wh[k] * 4.0;
+        }
+        if (wc && wc[k]) p[1] -= 3.2 * br * wc[k];
+        place(m, k);
+      }
+    }
+  }
+
+  draw(gfx, T, st, alpha = 1, glow = 0) {
+    // 1. Soft floor shadow (fades out when lifted/dragging or tucked on edge)
+    const lift = Math.max(0, st.groundY - st.P[1]);
+    const shAlpha = clamp(1 - lift / 140, 0, 1) * (1 - st.tuck * 0.7) * 0.65 * alpha;
+    if (shAlpha > 0.01 && T.shadow) {
+      gfx.upload(this.shadow);
+      gfx.draw(this.shadow, T.shadow, shAlpha);
+    }
+
+    // 2. Fluffy cat tail BEHIND body
+    const tailMesh = this.parts.tail.mesh;
+    gfx.upload(tailMesh);
+    gfx.draw(tailMesh, T.tail, alpha);
+
+    // 3. Optional subtle Gemini-lavender hover/focus rim glow
+    const body = this.body;
+    gfx.upload(body);
+    if (glow > 0.01) {
+      const off = [gfx.off[0], gfx.off[1]];
+      const r = 2.5;
+      for (let i = 0; i < 8; i++) {
+        const ang = (i * Math.PI) / 4;
+        gfx.off = [off[0] - Math.cos(ang) * r, off[1] - Math.sin(ang) * r];
+        gfx.draw(body, T.base, 0.22 * glow * alpha, { tint: [0.58, 0.68, 1.0], mix: 1 });
+      }
+      gfx.off = off;
+    }
+
+    // 4. Main body
+    gfx.draw(body, T.base, alpha);
+
+    // 5. Expression overlays sharing body vertices (zero mismatch during deformation!)
+    const e = st.expr;
+    for (const k of ['smug', 'focus', 'happy', 'shock']) {
+      if (e[k] > 0.01) gfx.draw(this.face, T[k], e[k] * alpha);
+    }
+    if (e.blink > 0.01 && e.happy < 0.45) {
+      gfx.draw(this.face, T.blink, e.blink * alpha);
+    }
+    if (e.talk > 0.01 && e.blink < 0.5) {
+      gfx.draw(this.face, T.talk, e.talk * alpha);
+    }
+
+    // 6. Ahoge ON TOP of head
+    const ahMesh = this.parts.ahoge.mesh;
+    gfx.upload(ahMesh);
+    gfx.draw(ahMesh, T.ahoge, alpha);
+  }
+}
