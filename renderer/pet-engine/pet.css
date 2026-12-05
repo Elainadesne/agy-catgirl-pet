@@ -384,8 +384,8 @@ html, body {
   transform: translateX(-50%);
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 10px 6px;
+  gap: 4px;
+  padding: 3px 9px 6px;
   border-radius: 999px;
   background: linear-gradient(155deg, rgba(19, 22, 44, 0.9), rgba(12, 14, 28, 0.92));
   border: 1px solid rgba(134, 180, 255, 0.42);
@@ -429,6 +429,10 @@ html, body {
 
 .pet-hud #hud-cache {
   color: #c5a8ff;
+}
+
+.pet-hud #hud-ctx {
+  color: #8af2d6;
 }
 
 .pet-hud #hud-quota {

@@ -15,18 +15,6 @@
         "timeout": 3
       }
     ],
-    "PreToolUse": [
-      {
-        "matcher": ".*",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node ./scripts/hook-bridge.mjs PreToolUse",
-            "timeout": 3
-          }
-        ]
-      }
-    ],
     "PostToolUse": [
       {
         "matcher": ".*",

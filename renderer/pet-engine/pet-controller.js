@@ -734,21 +734,24 @@ export class CatgirlPet {
     const turn = payload.turn || payload.latestTurn || null;
     const spdEl = this.hudEl.querySelector('#hud-spd');
     const cacheEl = this.hudEl.querySelector('#hud-cache');
+    const ctxEl = this.hudEl.querySelector('#hud-ctx');
     const quotaEl = this.hudEl.querySelector('#hud-quota');
     const barEl = this.hudEl.querySelector('#hud-bar-fill');
 
     const spd = turn?.tokPerSec || today.avgTokPerSec || 0;
     const hit = turn && (turn.inputTokens + turn.cacheReadTokens > 0) ? turn.cacheHitRate : today.avgCacheHitRate || 0;
+    const ctxPct = turn ? Math.min(100, Math.max(0, Number(turn.contextPct) || 0)) : 0;
     const used = today.billableUnits || 0;
-    const pct = Math.min(100, Math.max(0, Number(today.budgetPct) || 0));
 
     if (spdEl) spdEl.textContent = spd > 0 ? `⚡${spd.toFixed(0)}/s` : '⚡--/s';
     if (cacheEl) cacheEl.textContent = hit > 0 || turn?.cacheMissed ? `💾${Math.round(hit)}%` : '💾--%';
+    if (ctxEl) ctxEl.textContent = turn ? `🧠${ctxPct >= 100 ? '100' : ctxPct.toFixed(1)}%` : '🧠--%';
     if (quotaEl) quotaEl.textContent = `🐟${formatTokens(used)}`;
 
+    // Progress bar under the pet tracks active context window % so it aligns with AGY's context gauge
     if (barEl) {
-      barEl.style.width = `${pct}%`;
-      barEl.dataset.level = pct >= 85 ? 'danger' : pct >= 60 ? 'warn' : 'ok';
+      barEl.style.width = `${ctxPct}%`;
+      barEl.dataset.level = ctxPct >= 85 ? 'danger' : ctxPct >= 60 ? 'warn' : 'ok';
     }
 
     const tipParts = [
@@ -756,7 +759,7 @@ export class CatgirlPet {
       spd > 0 ? `有效速度 ${spd.toFixed(1)} tok/s` : '',
       `缓存命中 ${Math.round(hit)}% (今日加权 ${(today.avgCacheHitRate || 0).toFixed(1)}%)`,
       turn?.totalContext
-        ? `上下文 ${formatTokens(turn.totalContext)}/${formatTokens(turn.contextWindow || 1_000_000)} (${turn.contextPct}%)`
+        ? `上下文 ${formatTokens(turn.totalContext)}/${formatTokens(turn.contextWindow || 512_000)} (${ctxPct.toFixed(1)}%)`
         : '',
       `今日已吃 ${formatTokens(used)} / ${formatTokens(today.budgetUnits || 5_000_000)} (${Math.round(today.budgetPct || 0)}%)`,
     ].filter(Boolean);

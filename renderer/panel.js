@@ -136,9 +136,9 @@ function renderMetrics(m, live = false) {
   if (mCtxSub) {
     if (turn) {
       const tag = turn.compacted ? '刚压缩' : turn.contextWindowCustom ? '手动' : '自动';
-      mCtxSub.textContent = `${formatTokens(turn.totalContext)} / ${formatTokens(turn.contextWindow || 1_000_000)} (${tag})`;
+      mCtxSub.textContent = `${formatTokens(turn.totalContext)} / ${formatTokens(turn.contextWindow || 512_000)} (${tag})`;
     } else {
-      mCtxSub.textContent = '0 / 1.00M (自动)';
+      mCtxSub.textContent = '0 / 512k (自动)';
     }
   }
 

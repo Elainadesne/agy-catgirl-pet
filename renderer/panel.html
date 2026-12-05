@@ -381,10 +381,12 @@
           <span id="pet-badge-text"></span>
         </div>
 
-        <div id="pet-hud" class="pet-hud" title="AGY 实时输出速度 · 缓存命中率 · 今日额度消耗">
+        <div id="pet-hud" class="pet-hud" title="AGY 实时速度 · 缓存命中 · 上下文水位 · 今日额度">
           <span class="hud-item" id="hud-spd">⚡--/s</span>
           <span class="hud-sep">·</span>
           <span class="hud-item" id="hud-cache">💾--%</span>
+          <span class="hud-sep">·</span>
+          <span class="hud-item" id="hud-ctx">🧠--%</span>
           <span class="hud-sep">·</span>
           <span class="hud-item" id="hud-quota">🐟0</span>
           <div class="hud-bar"><div class="hud-bar-fill" id="hud-bar-fill" data-level="ok"></div></div>
@@ -441,7 +443,7 @@
           <div class="btn-row">
             <button class="ui-btn xs" data-ctxwin="0">自动</button>
             <button class="ui-btn xs" data-ctxwin="200000">200K</button>
-            <button class="ui-btn xs" data-ctxwin="400000">400K</button>
+            <button class="ui-btn xs" data-ctxwin="512000">512K</button>
             <button class="ui-btn xs" data-ctxwin="1000000">1M</button>
             <button class="ui-btn xs" data-ctxwin="2000000">2M</button>
           </div>

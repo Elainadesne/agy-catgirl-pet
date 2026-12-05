@@ -27,8 +27,9 @@ export function inferContextWindow(model = '', customWindow = 0) {
   const override = Number(customWindow) || 0;
   if (override >= 32_000) return override;
   const m = String(model).toLowerCase();
-  if (!m) return 1_000_000;
+  if (!m) return 512_000;
   if (/2m|2000k|gemini-1\.5-pro/.test(m)) return 2_000_000;
+  if (/gemini-4/.test(m)) return 512_000;
   if (/gemini/.test(m)) return 1_000_000;
   if (/claude|sonnet|opus|haiku/.test(m)) return /1m|1000k/.test(m) ? 1_000_000 : 200_000;
   if (/gpt-4\.1/.test(m)) return 1_000_000;
@@ -645,7 +646,9 @@ export class TelemetryTracker {
       const outputTokens = Math.max(0, Number(obj.output_tokens) || 0);
       const model = String(obj.model || this.lastModel || '');
       const promptTotal = inputTokens + cacheReadTokens;
-      const totalContext = promptTotal + outputTokens;
+      // Use promptTotal (input + cache_read) as active context occupancy so ephemeral thinking tokens
+      // in output_tokens do not inflate context % above AGY's official context gauge.
+      const totalContext = promptTotal;
       const contextWindow = inferContextWindow(model, customWindow);
       const contextPct = round1(Math.min(100, (totalContext / contextWindow) * 100));
       const cacheHitRate = promptTotal > 0 ? round1((cacheReadTokens / promptTotal) * 100) : 0;
@@ -693,7 +696,7 @@ export class TelemetryTracker {
 
       if (matchedSpan && matchedSpan.endMs > matchedSpan.startMs) {
         let effectiveEndMs = matchedSpan.endMs;
-        if (!matchedSpan.fromPreTool && firstGenericTs > matchedSpan.startMs && firstGenericTs < effectiveEndMs - 1500) {
+        if (!matchedSpan.fromPreTool && firstGenericTs > matchedSpan.startMs + 500 && firstGenericTs < effectiveEndMs - 800) {
           effectiveEndMs = firstGenericTs;
         }
         const diff = (effectiveEndMs - matchedSpan.startMs) / 1000;
