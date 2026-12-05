@@ -265,6 +265,7 @@ export class TelemetryTracker {
     for (const tp of targets) {
       this.scanTranscript(tp, { live: false, convKey: deriveConvKey(tp) });
     }
+    if (this.latestTurn?.model) this.lastModel = this.latestTurn.model;
     this._savePersisted();
     const snap = this.getSnapshot();
     this.onTelemetry?.({ live: false, turn: null, ...snap });
@@ -775,8 +776,15 @@ export class TelemetryTracker {
         this.today.byModel[mKey].outputTokens += outputTokens;
 
         this.recentTurns.push(turn);
-        if (this.recentTurns.length > 16) this.recentTurns.shift();
-        this.latestTurn = turn;
+        if (!shouldBroadcastLive && this.recentTurns.length > 1) {
+          this.recentTurns.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+        }
+        if (this.recentTurns.length > 16) {
+          this.recentTurns = this.recentTurns.slice(-16);
+        }
+        if (!this.latestTurn || turn.ts >= (this.latestTurn.ts || 0)) {
+          this.latestTurn = turn;
+        }
         mutated = true;
       } else if (!this.latestTurn || turn.ts > (this.latestTurn.ts || 0)) {
         this.latestTurn = turn;
