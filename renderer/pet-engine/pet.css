@@ -35,13 +35,14 @@ html, body {
 .pet-video {
   position: absolute;
   left: 50%;
-  bottom: 8px;
+  bottom: 32px;
   transform: translateX(-50%);
+  width: auto;
   max-width: 96%;
-  max-height: 76%;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.22s ease;
+  z-index: 6;
+  transition: opacity 0.18s ease;
 }
 
 /* =====================================================================

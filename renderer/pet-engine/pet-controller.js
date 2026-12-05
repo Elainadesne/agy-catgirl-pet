@@ -288,6 +288,7 @@ export class CatgirlPet {
     this.bubbleEl?.classList.toggle('side-mode', next);
     this.hudEl?.classList.toggle('side-mode', next);
     if (next) {
+      this._stopWebm();
       this.st.piv = [356, SIDE.edge];
       this.st.rot = -Math.PI / 2;
       this.st.rotV = 0;
@@ -340,6 +341,17 @@ export class CatgirlPet {
       this.st.P[0] = w * (this.mode === 'embedded' ? 0.5 : 0.52);
       this.st.P[1] = this.st.groundY;
     }
+    this._syncVideoRect();
+  }
+
+  _syncVideoRect() {
+    if (!this.videoEl) return;
+    const h = Math.round(this.figHeight() * 1.03);
+    const anchorX = Math.round(this.st.w * (this.mode === 'embedded' ? 0.5 : 0.52));
+    const bottomPx = Math.max(4, Math.round(this.st.h - this.st.groundY - h * 0.045));
+    this.videoEl.style.height = `${h}px`;
+    this.videoEl.style.left = `${anchorX}px`;
+    this.videoEl.style.bottom = `${bottomPx}px`;
   }
 
   figHeight() {
@@ -557,7 +569,13 @@ export class CatgirlPet {
         this.say(ev.text || this.speech.pick('stall', { sec }), 6.5, 'shock');
         break;
       }
+      case 'play_webm': {
+        if (ev.text) this.say(ev.text, 5.0, ev.face || 'happy');
+        if (ev.value) this.playOptionalWebm(String(ev.value));
+        break;
+      }
       case 'idle': {
+        this._stopWebm();
         st.workState = 'idle';
         this.setFace('base', 0);
         this._setBadge('');
@@ -747,21 +765,44 @@ export class CatgirlPet {
   }
 
   playOptionalWebm(actionName) {
-    if (!this.videoEl) return;
+    // Full-body transparent WebM clips play in standing mode; side-edge peek keeps its 90° rig + redrawn expressions!
+    if (!this.videoEl || this.st.sideMode) return false;
     const file = this.webmMap[actionName];
-    if (!file) return;
+    if (!file) return false;
+    this._syncVideoRect();
     this.activeVideo = actionName;
-    this.videoEl.src = `${this.webmBase}${encodeURIComponent(file)}`;
+    const nextUrl = `${this.webmBase}${encodeURIComponent(file)}`;
+    if (this.videoEl.getAttribute('data-src') !== nextUrl) {
+      this.videoEl.setAttribute('data-src', nextUrl);
+      this.videoEl.src = nextUrl;
+    }
     this.videoEl.currentTime = 0;
-    this.videoEl.style.opacity = '1';
-    this.glCanvas.style.opacity = '0';
-    this.videoEl.play().catch(() => this._stopWebm());
     this.videoEl.onended = () => this._stopWebm();
+    this.videoEl.onerror = () => this._stopWebm();
+    const showWhenReady = () => {
+      if (this.activeVideo !== actionName || this.st.sideMode) return;
+      this.videoEl.style.opacity = '1';
+      this.glCanvas.style.opacity = '0';
+    };
+    if (this.videoEl.readyState >= 2) {
+      showWhenReady();
+    } else {
+      this.videoEl.oncanplay = () => {
+        this.videoEl.oncanplay = null;
+        showWhenReady();
+      };
+    }
+    this.videoEl.play().catch(() => this._stopWebm());
+    return true;
   }
 
   _stopWebm() {
     if (!this.videoEl) return;
     this.activeVideo = null;
+    this.videoEl.oncanplay = null;
+    try {
+      this.videoEl.pause();
+    } catch {}
     this.videoEl.style.opacity = '0';
     this.glCanvas.style.opacity = '1';
   }

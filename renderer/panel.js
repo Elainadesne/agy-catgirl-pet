@@ -92,6 +92,17 @@ function renderStatus(state) {
   }
 
   if (state.config) syncConfigUi(state.config);
+  if (state.webmCatalog) {
+    pet.setWebmCatalog(state.webmCatalog);
+    const bar = document.getElementById('webm-demo-bar');
+    if (bar) {
+      const hasAny = Object.keys(state.webmCatalog).length > 0;
+      bar.style.display = hasAny ? 'flex' : 'none';
+      for (const b of bar.querySelectorAll('[data-webm]')) {
+        b.style.display = state.webmCatalog[b.dataset.webm] ? 'inline-flex' : 'none';
+      }
+    }
+  }
   if (state.metrics) renderMetrics(state.metrics, false);
   if (Array.isArray(state.events)) renderLog(state.events);
 }
@@ -268,6 +279,22 @@ document.getElementById('btn-reset-metrics').onclick = async () => {
 
 for (const btn of document.querySelectorAll('[data-feed]')) {
   btn.onclick = () => postApi('/api/metrics/feed', { kind: btn.dataset.feed });
+}
+
+for (const btn of document.querySelectorAll('[data-webm]')) {
+  btn.onclick = async () => {
+    const clip = btn.dataset.webm;
+    if (currentCfg.tuckEdge) {
+      await postApi('/api/config', { tuckEdge: false, offsetX: 0 });
+    }
+    const labels = {
+      eat_feast: '抱住大鱼干开炫！！啊呜啊呜～',
+      full_roll: '嗝……小肚子圆滚滚的吃撑啦～',
+      turbo: '超频涡轮冲刺！！发卡冒电光啦！',
+      done: '完工撒花！！快给本猫加鸡腿！',
+    };
+    await postApi('/api/event', { type: 'play_webm', value: clip, text: labels[clip] || '', face: 'happy' });
+  };
 }
 
 for (const btn of document.querySelectorAll('[data-ev]')) {

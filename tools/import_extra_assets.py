@@ -21,10 +21,10 @@ def flood_remove_white_bg(img_rgba, thr=236):
     """Remove outer pure-white background cleanly via 4-neighbor BFS while preserving white highlights inside outlines."""
     arr = np.array(img_rgba.convert("RGBA"), dtype=np.uint8)
     h, w, _ = arr.shape
-    rgb = arr[:, :, :3].astype(np.int16)
+    rgb = arr[:, :, :3].astype(np.int32)
     lum = (rgb[:, :, 0] * 299 + rgb[:, :, 1] * 587 + rgb[:, :, 2] * 114) // 1000
     sat = rgb.max(axis=2) - rgb.min(axis=2)
-    is_white = (lum >= thr) & (sat <= 22)
+    is_white = (lum >= thr) & (sat <= 26)
 
     visited = np.zeros((h, w), dtype=bool)
     q = deque()
