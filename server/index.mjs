@@ -213,6 +213,16 @@ function scanWebmCatalog() {
   return map;
 }
 
+function scanOptionalPetAssets() {
+  const dir = join(ASSETS_DIR, 'pet');
+  const set = {};
+  if (!existsSync(dir)) return set;
+  for (const f of readdirSync(dir)) {
+    set[f] = true;
+  }
+  return set;
+}
+
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
@@ -345,6 +355,10 @@ function createRequestHandler({ requireSidecarToken = false } = {}) {
       }
       if (pathname === '/api/webm-list') {
         sendJson(res, scanWebmCatalog());
+        return;
+      }
+      if (pathname === '/api/optional-assets') {
+        sendJson(res, scanOptionalPetAssets());
         return;
       }
       if (pathname === '/api/stream') {

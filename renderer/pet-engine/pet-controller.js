@@ -196,8 +196,17 @@ export class CatgirlPet {
       this.textures[key] = this.gfx.texture(bmp, bmp.width, bmp.height);
     }
 
-    // Load optional layers (cat_side_arms, cat_face_eat, cat_face_full) if installed
+    // Query existing files in assets/pet/ first so uninstalled optional extras never spam 404s
+    let existingAssets = null;
+    try {
+      const apiBase = this.assetBase.replace(/\/assets\/pet\/?$/, '');
+      const res = await fetch(`${apiBase}/api/optional-assets`);
+      if (res.ok) existingAssets = await res.json();
+    } catch {}
+
+    // Load optional layers (cat_side_arms, cat_face_eat, cat_face_full) if present on disk
     for (const [key, file] of Object.entries(OPTIONAL_FILES)) {
+      if (existingAssets && !existingAssets[file]) continue;
       try {
         const bmp = await loadBitmap(`${this.assetBase}${file}${bust}`, false);
         this.bitmaps[key] = bmp;
@@ -207,8 +216,9 @@ export class CatgirlPet {
       }
     }
 
-    // Load optional 2D FX props (e.g. prop_fish_token.webp) if installed
+    // Load optional 2D FX props (e.g. prop_fish_token.webp) if present on disk
     for (const [key, file] of Object.entries(OPTIONAL_PROPS)) {
+      if (existingAssets && !existingAssets[file]) continue;
       try {
         const bmp = await loadBitmap(`${this.assetBase}${file}${bust}`, true);
         this.fx.setPropImage(key, bmp);
