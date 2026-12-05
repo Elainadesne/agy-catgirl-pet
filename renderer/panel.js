@@ -120,20 +120,26 @@ function renderMetrics(m, live = false) {
   if (mSpd) mSpd.textContent = spd > 0 ? `${spd.toFixed(1)} tok/s` : '-- tok/s';
   if (mSpdSub) {
     mSpdSub.textContent =
-      today.avgTokPerSec > 0 ? `今日均速 ${today.avgTokPerSec.toFixed(1)} tok/s` : '等待首轮回复测速';
+      today.avgTokPerSec > 0 ? `今日加权均速 ${today.avgTokPerSec.toFixed(1)} tok/s` : '等待首轮回复测速';
   }
 
   const hasPrompt = turn && turn.inputTokens + turn.cacheReadTokens > 0;
   const hit = hasPrompt ? turn.cacheHitRate : today.avgCacheHitRate || 0;
   if (mCache) mCache.textContent = hasPrompt || today.turns > 0 ? `${hit.toFixed(1)}%` : '--%';
-  if (mCacheSub) mCacheSub.textContent = `今日累计省 ${formatTokens(today.savedCacheTokens || 0)}`;
+  if (mCacheSub) {
+    const avgHitTxt = today.turns > 0 ? `今日加权 ${(today.avgCacheHitRate || 0).toFixed(1)}% · ` : '';
+    mCacheSub.textContent = `${avgHitTxt}省 ${formatTokens(today.savedCacheTokens || 0)}`;
+  }
 
   const ctxPct = turn?.contextPct || 0;
   if (mCtx) mCtx.textContent = turn ? `${ctxPct.toFixed(1)}%` : '--%';
   if (mCtxSub) {
-    mCtxSub.textContent = turn
-      ? `${formatTokens(turn.totalContext)} / ${formatTokens(turn.contextWindow || 1_000_000)}`
-      : '0 / 1.00M';
+    if (turn) {
+      const tag = turn.compacted ? '刚压缩' : turn.contextWindowCustom ? '手动' : '自动';
+      mCtxSub.textContent = `${formatTokens(turn.totalContext)} / ${formatTokens(turn.contextWindow || 1_000_000)} (${tag})`;
+    } else {
+      mCtxSub.textContent = '0 / 1.00M (自动)';
+    }
   }
 
   const used = today.billableUnits || 0;
@@ -149,6 +155,10 @@ function renderMetrics(m, live = false) {
 
   for (const btn of document.querySelectorAll('[data-budget]')) {
     btn.classList.toggle('active', Number(btn.dataset.budget) === budget);
+  }
+  const cwOverride = Number(m.contextWindowOverride ?? currentCfg.contextWindow) || 0;
+  for (const btn of document.querySelectorAll('[data-ctxwin]')) {
+    btn.classList.toggle('active', Number(btn.dataset.ctxwin) === cwOverride);
   }
 
   // Mini 12-turn sparkline
@@ -208,6 +218,9 @@ function syncConfigUi(cfg) {
   poseAuto?.classList.toggle('active', !!cfg.tuckEdge && sp === 'auto');
   for (const btn of document.querySelectorAll('[data-budget]')) {
     btn.classList.toggle('active', Number(btn.dataset.budget) === (Number(cfg.budgetUnits) || 5_000_000));
+  }
+  for (const btn of document.querySelectorAll('[data-ctxwin]')) {
+    btn.classList.toggle('active', Number(btn.dataset.ctxwin) === (Number(cfg.contextWindow) || 0));
   }
 }
 
@@ -271,6 +284,9 @@ chkMotion.onchange = () => postApi('/api/config', { motionEnabled: chkMotion.che
 
 for (const btn of document.querySelectorAll('[data-budget]')) {
   btn.onclick = () => postApi('/api/config', { budgetUnits: Number(btn.dataset.budget) });
+}
+for (const btn of document.querySelectorAll('[data-ctxwin]')) {
+  btn.onclick = () => postApi('/api/config', { contextWindow: Number(btn.dataset.ctxwin) });
 }
 document.getElementById('btn-reset-metrics').onclick = async () => {
   await postApi('/api/metrics/reset', {});

@@ -481,6 +481,16 @@ export class CatgirlPet {
         this.playOptionalWebm('thinking');
         break;
       }
+      case 'PreToolUse': {
+        st.workState = 'working';
+        st.toolKind = toolCategory(ev.toolName || ev.toolKind || '');
+        st.workUntil = st.t + 35;
+        this.setFace('focus', 25);
+        this.S.armL.v -= 0.7;
+        this.S.armR.v += 0.7;
+        this._setBadge(ev.toolName ? `执行 ${ev.toolName}` : '干活中');
+        break;
+      }
       case 'PostToolUse':
       case 'tool': {
         if (ev.error) {
@@ -743,9 +753,11 @@ export class CatgirlPet {
 
     const tipParts = [
       payload.activeModelShort ? `模型 ${payload.activeModelShort}` : '',
-      spd > 0 ? `速度 ${spd.toFixed(1)} tok/s` : '',
-      `缓存命中 ${Math.round(hit)}%`,
-      turn?.totalContext ? `上下文 ${formatTokens(turn.totalContext)} (${turn.contextPct}%)` : '',
+      spd > 0 ? `有效速度 ${spd.toFixed(1)} tok/s` : '',
+      `缓存命中 ${Math.round(hit)}% (今日加权 ${(today.avgCacheHitRate || 0).toFixed(1)}%)`,
+      turn?.totalContext
+        ? `上下文 ${formatTokens(turn.totalContext)}/${formatTokens(turn.contextWindow || 1_000_000)} (${turn.contextPct}%)`
+        : '',
       `今日已吃 ${formatTokens(used)} / ${formatTokens(today.budgetUnits || 5_000_000)} (${Math.round(today.budgetPct || 0)}%)`,
     ].filter(Boolean);
     this.hudEl.title = tipParts.join(' · ');

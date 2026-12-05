@@ -35,6 +35,7 @@ const DEFAULT_CONFIG = {
   motionEnabled: true,
   hudEnabled: true, // Always-on mini telemetry pill
   budgetUnits: 5_000_000, // Customizable daily weighted quota target (default 5M for heavy AGY sessions)
+  contextWindow: 0, // 0 = auto-detect from model name, or explicit token window (e.g. 200000 / 1000000)
   longTaskChime: true, // Soft chime when a >20s AGY task completes
   idleSleepSec: 90,
   autoLaunchDesktop: true,
@@ -413,7 +414,7 @@ function createRequestHandler({ requireSidecarToken = false } = {}) {
         config = { ...config, ...patch };
         saveConfig(config);
         broadcast({ kind: 'config', data: config });
-        if (typeof patch.budgetUnits === 'number') {
+        if (typeof patch.budgetUnits === 'number' || typeof patch.contextWindow === 'number') {
           broadcast({ kind: 'telemetry', data: { live: false, turn: null, ...telemetry.getSnapshot() } });
         }
         sendJson(res, { ok: true, config });
@@ -423,6 +424,15 @@ function createRequestHandler({ requireSidecarToken = false } = {}) {
       if (pathname === '/api/metrics/reset') {
         const snap = telemetry.resetToday();
         pushEventLog({ type: 'Reset', text: '今日额度账单已清零' });
+        sendJson(res, { ok: true, metrics: snap });
+        return;
+      }
+
+      if (pathname === '/api/metrics/recalibrate') {
+        const body = await readJsonBody(req);
+        const extra = Array.isArray(body.transcriptPaths) ? body.transcriptPaths : [];
+        const snap = telemetry.recalibrateToday(extra);
+        pushEventLog({ type: 'Recalibrate', text: `已重算校准今日 ${snap.today.turns} 轮日志` });
         sendJson(res, { ok: true, metrics: snap });
         return;
       }

@@ -2,7 +2,9 @@
 // Incrementally reads official transcript.jsonl files reported by AGY lifecycle hooks
 // to compute authentic cache hit rate, effective output tok/s, context usage, and daily token consumption.
 import { existsSync, mkdirSync, openSync, readSync, closeSync, statSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+
+const METRICS_SCHEMA_VERSION = 2;
 
 function localDateKey(d = new Date()) {
   const y = d.getFullYear();
@@ -11,11 +13,28 @@ function localDateKey(d = new Date()) {
   return `${y}-${m}-${day}`;
 }
 
-function inferContextWindow(model = '') {
+function deriveConvKey(filePath = '', fallbackConvId = '') {
+  if (filePath) {
+    const normalized = resolve(filePath).replace(/\\/g, '/');
+    const brainMatch = normalized.match(/\/brain\/([^/]+)\/\.system_generated\//i);
+    if (brainMatch && brainMatch[1]) return brainMatch[1];
+    return normalized.toLowerCase();
+  }
+  return fallbackConvId || 'default';
+}
+
+export function inferContextWindow(model = '', customWindow = 0) {
+  const override = Number(customWindow) || 0;
+  if (override >= 32_000) return override;
   const m = String(model).toLowerCase();
   if (!m) return 1_000_000;
-  if (/claude|sonnet|opus|haiku/.test(m)) return /1m/.test(m) ? 1_000_000 : 200_000;
-  if (/gpt-4|gpt-5|o1|o3|o4/.test(m)) return 200_000;
+  if (/2m|2000k|gemini-1\.5-pro/.test(m)) return 2_000_000;
+  if (/gemini/.test(m)) return 1_000_000;
+  if (/claude|sonnet|opus|haiku/.test(m)) return /1m|1000k/.test(m) ? 1_000_000 : 200_000;
+  if (/gpt-4\.1/.test(m)) return 1_000_000;
+  if (/gpt-5|codex/.test(m)) return 400_000;
+  if (/gpt-4o|gpt-4-turbo|deepseek|qwen/.test(m)) return 128_000;
+  if (/gpt-4|o1|o3|o4/.test(m)) return 200_000;
   return 1_000_000;
 }
 
@@ -53,6 +72,8 @@ function emptyToday(dateKey) {
     outputTokens: 0,
     billableUnits: 0,
     savedCacheTokens: 0,
+    timedOutputTokens: 0,
+    timedElapsedSec: 0,
     speedSum: 0,
     speedCount: 0,
     cacheHitSum: 0,
@@ -70,7 +91,8 @@ export class TelemetryTracker {
     this.onStall = onStall;
 
     this.today = emptyToday(localDateKey());
-    this.seenKeys = new Set(); // `${date}:${convKey}:${stepIndex}`
+    this.seenKeys = new Set(); // `${date}:${canonicalConvKey}:${stepIndex}`
+    this.knownTranscripts = new Set();
     this.recentTurns = [];
     this.latestTurn = null;
     this.lastModel = '';
@@ -80,11 +102,29 @@ export class TelemetryTracker {
     // Per-file incremental read cursors: path -> { offset, partial, convKey, initialized, lastStepTsMs }
     this.fileCursors = new Map();
     // Active invocation timing for tok/s & stall watchdog
-    this.activeInv = new Map(); // convKey -> { startMs, turnStartMs, lastEndMs, stallNotified, model }
+    this.activeInv = new Map();
     this.scanTimers = new Set();
 
     this._loadPersisted();
     this._watchdog = setInterval(() => this._checkStalls(), 3000);
+  }
+
+  _getCustomContextWindow() {
+    const cfg = this.getConfig ? this.getConfig() : {};
+    return Math.max(0, Number(cfg.contextWindow) || 0);
+  }
+
+  _applyContextWindow(turn) {
+    if (!turn) return null;
+    const customWindow = this._getCustomContextWindow();
+    const cw = inferContextWindow(turn.model || this.lastModel, customWindow);
+    const total = Math.max(0, Number(turn.totalContext) || 0);
+    return {
+      ...turn,
+      contextWindow: cw,
+      contextWindowCustom: customWindow >= 32_000,
+      contextPct: round1(Math.min(100, (total / cw) * 100)),
+    };
   }
 
   _ensureToday() {
@@ -92,6 +132,7 @@ export class TelemetryTracker {
     if (this.today.date !== key) {
       this.today = emptyToday(key);
       this.seenKeys.clear();
+      this.knownTranscripts.clear();
       this._savePersisted();
     }
   }
@@ -101,20 +142,44 @@ export class TelemetryTracker {
       if (!existsSync(this.metricsPath)) return;
       const raw = JSON.parse(readFileSync(this.metricsPath, 'utf8'));
       const key = localDateKey();
-      if (raw?.today?.date === key) {
-        this.today = { ...emptyToday(key), ...raw.today, byModel: raw.today.byModel || {} };
-      }
-      if (Array.isArray(raw?.seenKeys)) {
-        for (const k of raw.seenKeys.slice(-800)) this.seenKeys.add(k);
-      }
-      if (Array.isArray(raw?.recentTurns)) {
-        this.recentTurns = raw.recentTurns.slice(-16);
-        this.latestTurn = this.recentTurns[this.recentTurns.length - 1] || null;
-      }
+      const sameSchema = raw?.schemaVersion === METRICS_SCHEMA_VERSION;
+
       if (typeof raw?.lastModel === 'string') this.lastModel = raw.lastModel;
       if (typeof raw?.lastTranscriptPath === 'string' && existsSync(raw.lastTranscriptPath)) {
         this.lastTranscriptPath = raw.lastTranscriptPath;
-        this.scanTranscript(raw.lastTranscriptPath, { live: false, convKey: 'restored' });
+        this.knownTranscripts.add(raw.lastTranscriptPath);
+      }
+      if (Array.isArray(raw?.knownTranscripts)) {
+        for (const p of raw.knownTranscripts.slice(-30)) {
+          if (typeof p === 'string' && existsSync(p)) this.knownTranscripts.add(p);
+        }
+      }
+
+      if (sameSchema && raw?.today?.date === key) {
+        this.today = { ...emptyToday(key), ...raw.today, byModel: raw.today.byModel || {} };
+        if (Array.isArray(raw?.seenKeys)) {
+          const prefix = `${key}:`;
+          for (const k of raw.seenKeys.slice(-4000)) {
+            if (typeof k === 'string' && k.startsWith(prefix)) this.seenKeys.add(k);
+          }
+        }
+        if (Array.isArray(raw?.recentTurns)) {
+          this.recentTurns = raw.recentTurns.slice(-16);
+          this.latestTurn = this.recentTurns[this.recentTurns.length - 1] || null;
+        }
+        for (const tp of [...this.knownTranscripts]) {
+          this.scanTranscript(tp, { live: false, convKey: deriveConvKey(tp) });
+        }
+      } else {
+        // One-time clean recalibration when upgrading from legacy v1 metrics (which could double-count on restart)
+        this.today = emptyToday(key);
+        this.seenKeys.clear();
+        this.recentTurns = [];
+        this.latestTurn = null;
+        for (const tp of [...this.knownTranscripts]) {
+          this.scanTranscript(tp, { live: false, convKey: deriveConvKey(tp) });
+        }
+        this._savePersisted();
       }
     } catch {}
   }
@@ -122,9 +187,14 @@ export class TelemetryTracker {
   _savePersisted() {
     try {
       mkdirSync(this.dataDir, { recursive: true });
+      const key = this.today.date || localDateKey();
+      const prefix = `${key}:`;
+      const todaySeen = [...this.seenKeys].filter((k) => k.startsWith(prefix)).slice(-4000);
       const payload = {
+        schemaVersion: METRICS_SCHEMA_VERSION,
         today: this.today,
-        seenKeys: [...this.seenKeys].slice(-800),
+        seenKeys: todaySeen,
+        knownTranscripts: [...this.knownTranscripts].slice(-30),
         recentTurns: this.recentTurns.slice(-16),
         lastModel: this.lastModel,
         lastTranscriptPath: this.lastTranscriptPath,
@@ -139,9 +209,18 @@ export class TelemetryTracker {
     const budgetUnits = Math.max(100_000, Number(cfg.budgetUnits) || 5_000_000);
     const budgetPct = round1(Math.min(999, (this.today.billableUnits / budgetUnits) * 100));
     const avgTokPerSec =
-      this.today.speedCount > 0 ? round1(this.today.speedSum / this.today.speedCount) : 0;
+      this.today.timedElapsedSec > 0 && this.today.timedOutputTokens > 0
+        ? round1(this.today.timedOutputTokens / this.today.timedElapsedSec)
+        : this.today.speedCount > 0
+          ? round1(this.today.speedSum / this.today.speedCount)
+          : 0;
+    const totalPromptToday = this.today.inputTokens + this.today.cacheReadTokens;
     const avgCacheHitRate =
-      this.today.cacheHitCount > 0 ? round1(this.today.cacheHitSum / this.today.cacheHitCount) : 0;
+      totalPromptToday > 0
+        ? round1((this.today.cacheReadTokens / totalPromptToday) * 100)
+        : this.today.cacheHitCount > 0
+          ? round1(this.today.cacheHitSum / this.today.cacheHitCount)
+          : 0;
 
     return {
       today: {
@@ -151,10 +230,11 @@ export class TelemetryTracker {
         avgTokPerSec,
         avgCacheHitRate,
       },
-      latestTurn: this.latestTurn,
-      recentTurns: this.recentTurns.slice(-12),
+      latestTurn: this._applyContextWindow(this.latestTurn),
+      recentTurns: this.recentTurns.slice(-12).map((t) => this._applyContextWindow(t)),
       activeModel: this.lastModel,
       activeModelShort: shortModelLabel(this.lastModel),
+      contextWindowOverride: this._getCustomContextWindow(),
     };
   }
 
@@ -166,6 +246,28 @@ export class TelemetryTracker {
     this._savePersisted();
     const snap = this.getSnapshot();
     this.onTelemetry?.({ live: false, reset: true, turn: null, ...snap });
+    return snap;
+  }
+
+  recalibrateToday(extraPaths = []) {
+    const targets = new Set([...this.knownTranscripts]);
+    if (this.lastTranscriptPath && existsSync(this.lastTranscriptPath)) targets.add(this.lastTranscriptPath);
+    for (const p of extraPaths) {
+      if (typeof p === 'string' && existsSync(p)) targets.add(p);
+    }
+    this.today = emptyToday(localDateKey());
+    this.seenKeys.clear();
+    this.recentTurns = [];
+    this.latestTurn = null;
+    this.lastContextWarnLevel = 0;
+    this.fileCursors.clear();
+    this.knownTranscripts = new Set(targets);
+    for (const tp of targets) {
+      this.scanTranscript(tp, { live: false, convKey: deriveConvKey(tp) });
+    }
+    this._savePersisted();
+    const snap = this.getSnapshot();
+    this.onTelemetry?.({ live: false, turn: null, ...snap });
     return snap;
   }
 
@@ -298,22 +400,46 @@ export class TelemetryTracker {
     }
 
     const snap = this.getSnapshot();
+    const shapedTurn = this._applyContextWindow(turn);
     this.onTelemetry?.({
       live: true,
       simulated: true,
-      turn,
+      turn: shapedTurn,
       ...snap,
-      latestTurn: turn,
+      latestTurn: shapedTurn,
     });
-    return turn;
+    return shapedTurn;
+  }
+
+  _archiveSpan(inv, fallbackEndMs = 0) {
+    if (!inv || inv.startMs <= 0) return;
+    const endMs = inv.modelEndMs > inv.startMs ? inv.modelEndMs : fallbackEndMs > inv.startMs ? fallbackEndMs : 0;
+    if (endMs > inv.startMs) {
+      inv.completedSpans.push({
+        startMs: inv.startMs,
+        endMs,
+        fromPreTool: Boolean(inv.endFromPreTool),
+      });
+      if (inv.completedSpans.length > 12) inv.completedSpans.shift();
+    }
   }
 
   onHookEvent(ev) {
     const now = Number(ev.ts) || Date.now();
-    const convKey = ev.conversationId || 'default';
+    const tp = ev.transcriptPath || this.lastTranscriptPath;
+    const convKey = deriveConvKey(ev.transcriptPath || '', ev.conversationId || 'default');
     let inv = this.activeInv.get(convKey);
     if (!inv) {
-      inv = { startMs: 0, turnStartMs: 0, lastEndMs: 0, stallNotified: false, model: '' };
+      inv = {
+        startMs: 0,
+        modelEndMs: 0,
+        endFromPreTool: false,
+        turnStartMs: 0,
+        lastEndMs: 0,
+        stallNotified: false,
+        model: '',
+        completedSpans: [],
+      };
       this.activeInv.set(convKey, inv);
     }
     if (ev.modelName && ev.modelName !== 'auto') inv.model = ev.modelName;
@@ -322,36 +448,57 @@ export class TelemetryTracker {
     const type = ev.type || '';
 
     if (type === 'PreInvocation') {
+      this._archiveSpan(inv, inv.lastEndMs || now);
       inv.startMs = now;
+      inv.modelEndMs = 0;
+      inv.endFromPreTool = false;
       inv.stallNotified = false;
       if (!inv.turnStartMs) inv.turnStartMs = now;
-    } else if (type === 'PostInvocation') {
-      inv.lastEndMs = now;
+    } else if (type === 'PreToolUse') {
+      // First PreToolUse fires right after the model finishes generating its response & tool call,
+      // BEFORE tool execution starts — giving clean model-only duration without tool runtime!
+      if (inv.startMs > 0 && inv.modelEndMs === 0) {
+        inv.modelEndMs = now;
+        inv.endFromPreTool = true;
+      }
       inv.stallNotified = false;
     } else if (type === 'PostToolUse') {
       inv.lastEndMs = now;
       inv.stallNotified = false;
+    } else if (type === 'PostInvocation') {
+      inv.lastEndMs = now;
+      if (inv.startMs > 0 && inv.modelEndMs === 0) {
+        inv.modelEndMs = now;
+      }
+      inv.stallNotified = false;
     } else if (type === 'Stop') {
       inv.lastEndMs = now;
+      if (inv.startMs > 0 && inv.modelEndMs === 0) {
+        inv.modelEndMs = now;
+      }
+      this._archiveSpan(inv, now);
       if (inv.turnStartMs > 0) {
         longTaskSec = round1((now - inv.turnStartMs) / 1000);
       }
       inv.turnStartMs = 0;
       inv.startMs = 0;
+      inv.modelEndMs = 0;
+      inv.endFromPreTool = false;
       inv.stallNotified = false;
     }
 
-    const tp = ev.transcriptPath || this.lastTranscriptPath;
     if (ev.transcriptPath && existsSync(ev.transcriptPath)) {
       this.lastTranscriptPath = ev.transcriptPath;
+      this.knownTranscripts.add(ev.transcriptPath);
     }
 
     if (tp && existsSync(tp)) {
       // Immediately scan, and schedule delayed follow-up scans because transcript flushing can lag hooks by ~100-800ms
       const isInitOnly = type === 'SessionStart';
       this.scanTranscript(tp, { live: !isInitOnly, convKey, now });
-      if (type === 'PostInvocation' || type === 'PostToolUse' || type === 'Stop') {
-        for (const delay of [350, 1100]) {
+      if (type === 'PreToolUse' || type === 'PostInvocation' || type === 'PostToolUse' || type === 'Stop') {
+        const delays = type === 'PreToolUse' ? [250, 900] : [350, 1100];
+        for (const delay of delays) {
           const timer = setTimeout(() => {
             this.scanTimers.delete(timer);
             this.scanTranscript(tp, { live: true, convKey, now: Date.now() });
@@ -375,13 +522,16 @@ export class TelemetryTracker {
       return;
     }
 
+    const canonicalConvKey = deriveConvKey(filePath, convKey);
+    this.knownTranscripts.add(filePath);
+
     let cursor = this.fileCursors.get(filePath);
     const firstSight = !cursor;
     if (!cursor) {
       cursor = {
         offset: 0,
         partial: '',
-        convKey,
+        convKey: canonicalConvKey,
         initialized: false,
         lastStepTsMs: 0,
       };
@@ -419,11 +569,12 @@ export class TelemetryTracker {
 
     const todayKey = localDateKey();
     const shouldBroadcastLive = live && !firstSight;
+    const customWindow = this._getCustomContextWindow();
     let mutated = false;
     let latestLiveTurn = null;
 
-    // Parse all complete JSON lines first so historical PLANNER_RESPONSE durations can use the
-    // timestamp of their trailing tool/response step (created_at marks step start, not completion).
+    // Parse all complete JSON lines first so PLANNER_RESPONSE durations can reference
+    // the FIRST trailing tool-call step (created_at marks step start, not completion).
     const parsed = [];
     for (const rawLine of lines) {
       const trimmed = rawLine.trim();
@@ -441,31 +592,40 @@ export class TelemetryTracker {
       if (obj.type === 'CHECKPOINT') {
         cursor.lastStepTsMs = Number.isFinite(stepTsMs) ? stepTsMs : now;
         this.lastContextWarnLevel = 0;
+        // In AGY transcripts, CHECKPOINT input_tokens + cache_read_tokens is the PRE-compaction
+        // prompt sent to the summarizer, while output_tokens is the compacted summary size.
+        const preCompactContext = (Number(obj.input_tokens) || 0) + (Number(obj.cache_read_tokens) || 0);
+        const summaryTokens = Math.max(0, Number(obj.output_tokens) || 0);
+        const contextWindow = inferContextWindow(this.lastModel, customWindow);
+        const compactTurn = {
+          ts: Number.isFinite(stepTsMs) ? stepTsMs : now,
+          stepIndex: Number(obj.step_index) || 0,
+          model: this.lastModel || '',
+          modelShort: shortModelLabel(this.lastModel),
+          inputTokens: 0,
+          cacheReadTokens: 0,
+          outputTokens: summaryTokens,
+          totalContext: summaryTokens,
+          preCompactContext,
+          contextEstimated: true,
+          contextWindow,
+          contextWindowCustom: customWindow >= 32_000,
+          contextPct: round1(Math.min(100, (summaryTokens / contextWindow) * 100)),
+          cacheHitRate: 0,
+          tokPerSec: 0,
+          elapsedSec: 0,
+          billableUnits: 0,
+          mealSize: 'snack',
+          cacheMissed: false,
+          turbo: false,
+          modelChanged: false,
+          compacted: true,
+          contextWarn: 0,
+        };
         if (shouldBroadcastLive) {
-          const compactTurn = {
-            ts: now,
-            stepIndex: Number(obj.step_index) || 0,
-            model: this.lastModel || '',
-            modelShort: shortModelLabel(this.lastModel),
-            inputTokens: Number(obj.input_tokens) || 0,
-            cacheReadTokens: Number(obj.cache_read_tokens) || 0,
-            outputTokens: Number(obj.output_tokens) || 0,
-            totalContext: (Number(obj.input_tokens) || 0) + (Number(obj.cache_read_tokens) || 0),
-            contextWindow: inferContextWindow(this.lastModel),
-            contextPct: 0,
-            cacheHitRate: 0,
-            tokPerSec: 0,
-            elapsedSec: 0,
-            billableUnits: 0,
-            mealSize: 'snack',
-            cacheMissed: false,
-            turbo: false,
-            modelChanged: false,
-            compacted: true,
-            contextWarn: 0,
-          };
-          compactTurn.contextPct = round1((compactTurn.totalContext / compactTurn.contextWindow) * 100);
+          this.latestTurn = compactTurn;
           latestLiveTurn = compactTurn;
+          mutated = true;
         }
         continue;
       }
@@ -476,7 +636,7 @@ export class TelemetryTracker {
       }
 
       const stepIdx = Number(obj.step_index);
-      const dedupKey = `${stepDateKey}:${convKey}:${Number.isFinite(stepIdx) ? stepIdx : stepTsMs}`;
+      const dedupKey = `${stepDateKey}:${canonicalConvKey}:${Number.isFinite(stepIdx) ? stepIdx : stepTsMs}`;
       const alreadyCounted = this.seenKeys.has(dedupKey);
 
       const inputTokens = Math.max(0, Number(obj.input_tokens) || 0);
@@ -485,39 +645,66 @@ export class TelemetryTracker {
       const model = String(obj.model || this.lastModel || '');
       const promptTotal = inputTokens + cacheReadTokens;
       const totalContext = promptTotal + outputTokens;
-      const contextWindow = inferContextWindow(model);
+      const contextWindow = inferContextWindow(model, customWindow);
       const contextPct = round1(Math.min(100, (totalContext / contextWindow) * 100));
       const cacheHitRate = promptTotal > 0 ? round1((cacheReadTokens / promptTotal) * 100) : 0;
       const billableUnits = calcBillableUnits(inputTokens, cacheReadTokens, outputTokens);
       const cacheMissed = cacheReadTokens === 0 && inputTokens >= 15_000;
       const mealSize = classifyMeal(billableUnits, outputTokens, cacheMissed);
 
-      // Compute authentic effective output tok/s:
-      // - Live: use PreInvocation -> PostInvocation/now millisecond span
-      // - Historical backfill: use created_at of the last trailing tool-call step before next PLANNER_RESPONSE/USER_INPUT
-      let elapsedSec = 0;
-      const inv = this.activeInv.get(convKey);
-      if (shouldBroadcastLive && inv && inv.startMs > 0) {
-        const endMs = inv.lastEndMs >= inv.startMs ? inv.lastEndMs : now;
-        const diff = (endMs - inv.startMs) / 1000;
-        if (diff >= 0.8 && diff <= 300) elapsedSec = diff;
-      } else if (Number.isFinite(stepTsMs)) {
-        let endTs = 0;
+      // Locate FIRST trailing GENERIC tool-call step (marks when model finished generating and dispatched tools)
+      let firstGenericTs = 0;
+      if (Number.isFinite(stepTsMs)) {
         for (let j = idx + 1; j < parsed.length; j++) {
           const nxt = parsed[j];
           if (nxt.type === 'PLANNER_RESPONSE' || nxt.type === 'USER_INPUT' || nxt.type === 'CHECKPOINT') break;
-          const nts = nxt.created_at ? Date.parse(nxt.created_at) : NaN;
-          if (Number.isFinite(nts) && nts > stepTsMs) endTs = nts;
+          if (nxt.type === 'GENERIC') {
+            const nts = nxt.created_at ? Date.parse(nxt.created_at) : NaN;
+            if (Number.isFinite(nts) && nts > stepTsMs) {
+              firstGenericTs = nts;
+              break;
+            }
+          }
         }
-        if (endTs > stepTsMs) {
-          const diff = (endTs - stepTsMs) / 1000;
-          if (diff >= 2 && diff <= 300) elapsedSec = diff;
+      }
+
+      // Compute authentic effective output tok/s (model generation time only, excluding tool runtime):
+      // 1. Live: match PreInvocation -> first PreToolUse (or PostInvocation/Stop when no tool call)
+      // 2. Live fallback if PreToolUse wasn't active yet: clamp to firstGenericTs when tool runtime is present
+      // 3. Historical backfill: firstGenericTs - stepTsMs
+      let elapsedSec = 0;
+      const inv = this.activeInv.get(canonicalConvKey);
+      let matchedSpan = null;
+      if (shouldBroadcastLive && inv) {
+        if (inv.startMs > 0 && (!Number.isFinite(stepTsMs) || Math.abs(stepTsMs - inv.startMs) <= 4500)) {
+          const endMs = inv.modelEndMs > inv.startMs ? inv.modelEndMs : inv.lastEndMs > inv.startMs ? inv.lastEndMs : now;
+          matchedSpan = { startMs: inv.startMs, endMs, fromPreTool: inv.endFromPreTool };
+        } else if (Number.isFinite(stepTsMs) && inv.completedSpans.length > 0) {
+          for (let sIdx = inv.completedSpans.length - 1; sIdx >= 0; sIdx--) {
+            const sp = inv.completedSpans[sIdx];
+            if (Math.abs(stepTsMs - sp.startMs) <= 4500) {
+              matchedSpan = sp;
+              break;
+            }
+          }
         }
+      }
+
+      if (matchedSpan && matchedSpan.endMs > matchedSpan.startMs) {
+        let effectiveEndMs = matchedSpan.endMs;
+        if (!matchedSpan.fromPreTool && firstGenericTs > matchedSpan.startMs && firstGenericTs < effectiveEndMs - 1500) {
+          effectiveEndMs = firstGenericTs;
+        }
+        const diff = (effectiveEndMs - matchedSpan.startMs) / 1000;
+        if (diff >= 0.5 && diff <= 300) elapsedSec = diff;
+      } else if (firstGenericTs > stepTsMs) {
+        const diff = (firstGenericTs - stepTsMs) / 1000;
+        if (diff >= 1 && diff <= 300) elapsedSec = diff;
       }
       if (Number.isFinite(stepTsMs)) cursor.lastStepTsMs = stepTsMs;
 
       const rawTps = elapsedSec > 0 && outputTokens > 0 ? outputTokens / elapsedSec : 0;
-      const tokPerSec = rawTps > 0 && rawTps <= 220 ? round1(rawTps) : 0;
+      const tokPerSec = rawTps > 0 && rawTps <= 450 ? round1(rawTps) : 0;
 
       const prevModel = this.lastModel;
       const modelChanged = Boolean(shouldBroadcastLive && prevModel && model && prevModel !== model);
@@ -546,6 +733,7 @@ export class TelemetryTracker {
         outputTokens,
         totalContext,
         contextWindow,
+        contextWindowCustom: customWindow >= 32_000,
         contextPct,
         cacheHitRate,
         tokPerSec,
@@ -568,9 +756,11 @@ export class TelemetryTracker {
         this.today.outputTokens += outputTokens;
         this.today.billableUnits += billableUnits;
         this.today.savedCacheTokens += Math.round(cacheReadTokens * 0.9);
-        if (tokPerSec > 0) {
+        if (tokPerSec > 0 && elapsedSec > 0) {
           this.today.speedSum += tokPerSec;
           this.today.speedCount += 1;
+          this.today.timedOutputTokens += outputTokens;
+          this.today.timedElapsedSec = round1(this.today.timedElapsedSec + elapsedSec);
         }
         if (promptTotal > 0) {
           this.today.cacheHitSum += cacheHitRate;
@@ -588,7 +778,7 @@ export class TelemetryTracker {
         if (this.recentTurns.length > 16) this.recentTurns.shift();
         this.latestTurn = turn;
         mutated = true;
-      } else if (!this.latestTurn) {
+      } else if (!this.latestTurn || turn.ts > (this.latestTurn.ts || 0)) {
         this.latestTurn = turn;
       }
 
@@ -602,7 +792,7 @@ export class TelemetryTracker {
 
     if (latestLiveTurn) {
       const snap = this.getSnapshot();
-      this.onTelemetry?.({ live: true, turn: latestLiveTurn, ...snap });
+      this.onTelemetry?.({ live: true, turn: this._applyContextWindow(latestLiveTurn), ...snap });
     } else if (mutated) {
       const snap = this.getSnapshot();
       this.onTelemetry?.({ live: false, turn: null, ...snap });
@@ -612,7 +802,8 @@ export class TelemetryTracker {
   _checkStalls() {
     const now = Date.now();
     for (const [convKey, inv] of this.activeInv.entries()) {
-      if (inv.startMs > 0 && !inv.stallNotified) {
+      // Only warn when the model itself hasn't finished generating (modelEndMs === 0), not during long shell commands
+      if (inv.startMs > 0 && inv.modelEndMs === 0 && !inv.stallNotified) {
         const elapsed = (now - inv.startMs) / 1000;
         if (elapsed >= 24) {
           inv.stallNotified = true;
