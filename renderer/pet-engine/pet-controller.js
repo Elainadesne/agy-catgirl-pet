@@ -953,11 +953,9 @@ export class CatgirlPet {
         }
         this.st.ptrOver = false;
         this.st.hoverGlow = 0;
-        if (this.videoEl && !this.videoEl.paused) {
-          try {
-            this.videoEl.pause();
-          } catch {}
-        }
+        // Stop (not just pause) any WebM clip: a paused clip never fires 'ended', so after
+        // resuming the frozen frame would stay on top of the hidden GL canvas.
+        if (this.activeVideo || (this.videoEl && !this.videoEl.paused)) this._stopWebm();
         if (this.gfx && !this.gfx.gl.isContextLost()) {
           const gl = this.gfx.gl;
           gl.clearColor(0, 0, 0, 0);
@@ -1012,7 +1010,10 @@ export class CatgirlPet {
           if (!this.st.dragMoved) {
             this.st.dragMoved = true;
             if (this.mode === 'overlay' && this.onDragWindowStart) {
-              this.onDragWindowStart();
+              this.onDragWindowStart(
+                e.screenX - this.st.dragStartScreen[0],
+                e.screenY - this.st.dragStartScreen[1],
+              );
             }
           }
         }

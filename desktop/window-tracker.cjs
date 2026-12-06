@@ -188,9 +188,17 @@ class AgyWindowTracker extends EventEmitter {
       }
     });
 
-    this.proc.on('exit', () => {
-      this.proc = null;
-    });
+    // Spawn failures surface as 'error' (and may skip 'exit'); report either once.
+    const proc = this.proc;
+    let gone = false;
+    const onGone = () => {
+      if (gone) return;
+      gone = true;
+      if (this.proc === proc) this.proc = null;
+      this.emit('exit');
+    };
+    proc.on('error', onGone);
+    proc.on('exit', onGone);
   }
 
   stop() {

@@ -50,6 +50,13 @@ let dragTimer = null;
 let dragStartCursor = null;
 let dragStartBounds = null;
 let lastAgyInfo = { found: false, minimized: false, active: false, dpi: 96, rect: null };
+// The Win32 tracker only exists on Windows. If it never reports (PowerShell blocked, Add-Type
+// denied) or dies, fall back to the desktop corner instead of hiding the pet forever.
+const TRACKER_FIRST_REPORT_MS = 12000;
+let trackerUsable = process.platform === 'win32';
+let trackerReported = false;
+let appQuitting = false;
+let recoveringWindow = false;
 
 let cfg = {
   scale: 1.0,
@@ -239,7 +246,7 @@ function syncWindowPositionAndVisibility() {
     return;
   }
 
-  if (cfg.anchorMode === 'attach-agy') {
+  if (cfg.anchorMode === 'attach-agy' && trackerUsable) {
     if (!lastAgyInfo.found || lastAgyInfo.minimized || !lastAgyInfo.active || !lastAgyInfo.rect) {
       setOverlayHidden();
       return;
@@ -378,11 +385,12 @@ async function createPetWindow() {
     width: initBounds.width,
     height: initBounds.height,
     title: '',
-    type: 'toolbar',
+    // WS_EX_TOOLWINDOW + no WS_THICKFRAME: keeps Win32 from painting a classic caption or
+    // listing the pet in the taskbar / Alt-Tab. Other platforms keep their default window type.
+    ...(process.platform === 'win32' ? { type: 'toolbar', thickFrame: false } : {}),
     transparent: true,
     backgroundColor: '#00000000',
     frame: false,
-    thickFrame: false,
     hasShadow: false,
     resizable: false,
     minimizable: false,
@@ -484,11 +492,15 @@ async function createPetWindow() {
     }
   }, 1500);
 
+  const thisWin = win;
   win.on('closed', () => {
     clearInterval(cursorWatchdog);
     clearInterval(cfgSync);
-    stopDragLoop();
-    win = null;
+    // During GPU recovery a replacement window may already be assigned; don't clobber it.
+    if (win === thisWin) {
+      stopDragLoop();
+      win = null;
+    }
   });
 }
 
@@ -510,12 +522,16 @@ ipcMain.on('pet:set-ignore', (_e, ignore) => {
   if (!dragging) setIgnore(!!ignore);
 });
 
-ipcMain.on('pet:drag-start', () => {
+ipcMain.on('pet:drag-start', (_e, payload) => {
   if (!win || win.isDestroyed()) return;
   dragging = true;
   setIgnore(false);
+  // The renderer only starts a window drag after the pointer travelled past its 5px threshold;
+  // carry that head start over so the pet stays under the grab point instead of lagging behind.
+  const pre = (v) => (Number.isFinite(v) ? Math.max(-64, Math.min(64, Math.round(v))) : 0);
+  const b = win.getBounds();
   dragStartCursor = screen.getCursorScreenPoint();
-  dragStartBounds = win.getBounds();
+  dragStartBounds = { ...b, x: b.x + pre(payload?.dx), y: b.y + pre(payload?.dy) };
   if (dragTimer) clearInterval(dragTimer);
   dragTimer = setInterval(() => {
     if (!dragging || !win || win.isDestroyed() || !dragStartCursor || !dragStartBounds) {
@@ -576,19 +592,33 @@ ipcMain.on('pet:open-context-menu', () => {
 });
 
 let recreateTimer = null;
+const recoverHistory = [];
 function scheduleRecoverWindow() {
-  if (recreateTimer) return;
+  if (recreateTimer || recoveringWindow || appQuitting) return;
+  // A GPU that keeps crashing would otherwise rebuild the window in a tight loop.
+  const now = Date.now();
+  while (recoverHistory.length && now - recoverHistory[0] > 5 * 60 * 1000) recoverHistory.shift();
+  if (recoverHistory.length >= 3) return;
+  recoverHistory.push(now);
   recreateTimer = setTimeout(async () => {
     recreateTimer = null;
+    if (appQuitting) return;
+    // Destroying the only window would fire window-all-closed -> app.quit(); hold it off.
+    recoveringWindow = true;
     try {
       stopDragLoop();
-      if (win && !win.isDestroyed()) {
-        const old = win;
-        win = null;
-        old.destroy();
-      }
+      const old = win;
+      win = null;
+      overlayVisible = false;
+      ignoreMouse = true;
+      if (old && !old.isDestroyed()) old.destroy();
       await createPetWindow();
-    } catch {}
+    } catch (err) {
+      console.error('[agy-catgirl-pet] window recovery failed:', err);
+    } finally {
+      recoveringWindow = false;
+      if (!appQuitting && (!win || win.isDestroyed())) app.quit();
+    }
   }, 700);
 }
 
@@ -598,14 +628,39 @@ app.on('child-process-gone', (_e, details) => {
   }
 });
 
+ipcMain.on('pet:ready', (e) => {
+  // Renderer finished boot and registered its command listener: replay the current visibility,
+  // since set-visible sent during boot / after a reload would otherwise be lost.
+  if (!win || win.isDestroyed() || e.sender !== win.webContents) return;
+  win.webContents.send('pet:command', { type: 'set-visible', visible: overlayVisible });
+});
+
+function markTrackerUnusable() {
+  if (!trackerUsable) return;
+  trackerUsable = false;
+  lastAgyInfo = { found: false, minimized: false, active: false, dpi: 96, rect: null };
+  syncWindowPositionAndVisibility();
+}
+
 app.whenReady().then(async () => {
   createTray();
   tracker = new AgyWindowTracker();
   tracker.on('update', (info) => {
+    trackerReported = true;
+    // A slow first Add-Type compile may report after the fallback timeout; resume tracking then.
+    if (process.platform === 'win32') trackerUsable = true;
     lastAgyInfo = info;
     syncWindowPositionAndVisibility();
   });
+  tracker.on('exit', () => {
+    if (!appQuitting) markTrackerUnusable();
+  });
   tracker.start();
+  if (trackerUsable) {
+    setTimeout(() => {
+      if (!trackerReported) markTrackerUnusable();
+    }, TRACKER_FIRST_REPORT_MS);
+  }
   await createPetWindow();
 
   const onWake = () => {
@@ -624,9 +679,11 @@ app.whenReady().then(async () => {
 });
 
 app.on('before-quit', () => {
+  appQuitting = true;
   tracker?.stop();
 });
 
 app.on('window-all-closed', () => {
+  if (recoveringWindow && !appQuitting) return;
   app.quit();
 });

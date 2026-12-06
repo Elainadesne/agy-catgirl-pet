@@ -18,7 +18,7 @@ const pet = new CatgirlPet({
   webmBase: `${serverUrl}/assets/webm/`,
   mode: desktop ? 'overlay' : 'embedded',
   onHitChange: (hit) => desktop?.setIgnore(!hit),
-  onDragWindowStart: () => desktop?.dragStart(),
+  onDragWindowStart: (dx, dy) => desktop?.dragStart(dx, dy),
   onDragWindow: (dx, dy) => desktop?.dragDelta(dx, dy),
   onDragWindowEnd: () => desktop?.dragEnd(),
   onRequestContextMenu: () => desktop?.openContextMenu(),
@@ -92,6 +92,8 @@ async function boot() {
       pet.resetHitState?.();
     }
   });
+  // Ask the main process to replay the current visibility now that the listener is live.
+  desktop?.notifyReady?.();
 }
 
 boot().catch((err) => console.error('[agy-catgirl-pet] overlay boot failed:', err));
